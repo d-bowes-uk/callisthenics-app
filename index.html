@@ -139,7 +139,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='3.5';
+const VERSION='3.6';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -485,7 +485,8 @@ function chart({points,groups,proj,trend,stairs,lead,zero,unit,breakDays=45,from
        svg('text',{x:X(e[0])+8,y:Y(e[1])+4,style:'fill:var(--ink);font-weight:600'},`about ${Math.round(e[1])}`),svg('line',{x1:now,x2:now,y1:T,y2:H-B,stroke:'var(--ink2)'}),svg('text',{x:now,y:T-8,'text-anchor':'middle'},'Today'));}
     // The general direction: a subtle dotted line behind the real numbers
     if(trend)g.append(svg('path',{class:'trend',d:'M'+trend.map(p=>X(p[0])+','+Y(p[1])).join('L'),fill:'none',stroke:'var(--s1)','stroke-width':LINE,'stroke-dasharray':'2 4'}));
-    for(const grp of groups.filter(q=>q.c!=='var(--other)')){let dd=lead!=null?`M${X(x0)},${Y(lead)}`:'',prev=lead!=null?x0:null;for(const p of points.filter(p=>p.line===grp.n)){const t=ms(p.d);dd+=stairs&&prev!=null?`H${X(t)}V${Y(p.y)}`:(prev!=null&&(t-prev)/DAY<=breakDays?'L':'M')+X(t)+','+Y(p.y);prev=t;}g.append(svg('path',{d:dd,fill:'none',stroke:grp.c,'stroke-width':LINE,'stroke-linejoin':'round','stroke-linecap':'round'}));}
+    // Grey stands for several variants, so a grey line only joins neighbours of the same variant, as in the little graphs
+    for(const grp of groups){let v,dd=lead!=null?`M${X(x0)},${Y(lead)}`:'',prev=lead!=null?x0:null;for(const p of points.filter(p=>p.line===grp.n)){const t=ms(p.d);dd+=stairs&&prev!=null?`H${X(t)}V${Y(p.y)}`:(prev!=null&&(t-prev)/DAY<=breakDays&&(grp.c!=='var(--other)'||v===p.v)?'L':'M')+X(t)+','+Y(p.y);prev=t;v=p.v;}g.append(svg('path',{d:dd,fill:'none',stroke:grp.c,'stroke-width':LINE,'stroke-linejoin':'round','stroke-linecap':'round'}));}
     if(!stairs||points.length===1){const r=points.length>90||W<600?2.5:4;points.forEach((p,k)=>g.append(svg('circle',{cx:X(xs[k]),cy:Y(p.y),r,fill:groups.find(q=>q.n===p.line).c,stroke:'var(--card)','stroke-width':r>3?2:1})));}
     if(!proj){const p=points.at(-1);g.append(svg('text',{x:X(ms(p.d))+9,y:Y(p.y)+4,style:'fill:var(--ink);font-weight:600'},p.y));}
     const ring=svg('circle',{r:7,fill:'none',stroke:'var(--ink)','stroke-width':2,visibility:'hidden'}),hair=svg('line',{y1:T,y2:H-B,stroke:'var(--axis)',visibility:'hidden'});g.append(hair,ring);
