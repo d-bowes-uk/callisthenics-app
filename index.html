@@ -95,6 +95,11 @@ dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);co
 .count{font-variant-numeric:tabular-nums}.drain{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--s1);transform-origin:left}
 @media(prefers-reduced-motion:reduce){.drain{display:none}}
 .entries{max-height:55vh}.entries td{padding-block:5px;vertical-align:middle}.entries td:last-child{position:sticky;right:0;background:var(--card);text-align:right}.entries td button{padding:4px 12px}        /* Edit stays in view on a phone */
+/* History may be wider than the rest of the page, up to the window */
+.broad{width:max-content;min-width:100%;max-width:calc(100vw - 64px);position:relative;left:50%;transform:translateX(-50%);max-height:max(70vh,100vh - 250px)}
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.q{flex:none;width:30px;height:30px;padding:0;border-radius:50%;font-weight:600;line-height:1;color:var(--ink2)}
+.about{background:var(--page);border-radius:8px;padding:10px 14px;margin:0 0 14px}.about p+p{margin-top:6px}
+#note{field-sizing:content;max-height:12em}        /* one line that grows with the text */
 details{margin-top:14px}summary{cursor:pointer;color:var(--ink2)}details .scroll{max-height:300px;margin-top:8px}
 [hidden]{display:none!important}
 @media(max-width:800px){.bar,main{padding-left:16px;padding-right:16px}.today,.cols,.two{grid-template-columns:minmax(0,1fr)}.bar{gap:0 20px}nav button{padding:8px 8px 6px}}
@@ -124,7 +129,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='2.9';
+const VERSION='3.0';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -696,7 +701,7 @@ function entryForm({ n, x }, id, e, recent) {
   const sets = setBoxes('set', live), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
   let chosen = back?.date || null, started = back?.day || null, mine = !!back;       // the day picked, and the day typing began
   const date = el('input', { id: 'date', type: 'date', required: true, value: chosen || started || today(), max: today(), onchange: () => { chosen = date.value || null; } });
-  const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(r => r.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 3, placeholder: 'Anything you want to remember' }, back?.note || '');
+  const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(r => r.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 1, placeholder: 'Anything you want to remember' }, back?.note || '');
   const usual = JSON.stringify([variant.get(), recent.find(r => r.r)?.r || '']);
   if (back?.variant) variant.set(back.variant);
   sets.last(prev(variant.value())?.s); if (back?.sets?.some(Boolean)) sets.fill(back.sets.length, back.sets); live();
@@ -769,7 +774,7 @@ function historyView() {
   };
   fill();
   return [el('h1', {}, 'History'), el('div', { class: 'filters' }, el('div', { style: 'min-width:280px' }, el('label', { for: 'q' }, 'Search notes and variants'), el('input', { id: 'q', type: 'search', value: query, placeholder: 'For example: holiday, tired, archer', oninput: e => { query = e.target.value; fill(); } })), count),
-    el('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': 'History' }, el('table', { class: 'grid' }, el('thead', {}, el('tr', {}, el('th', {}, 'Cycle started'), xs.map(x => el('th', {}, x.name)))), body))];
+    el('div', { class: 'scroll broad', tabindex: 0, role: 'region', 'aria-label': 'History' }, el('table', { class: 'grid' }, el('thead', {}, el('tr', {}, el('th', {}, 'Cycle started'), xs.map(x => el('th', {}, x.name)))), body))];
 }
 // Adds or changes an entry. c is its cycle, or null for an old entry without one. back is where Cancel goes, if not just out of the window
 function edit(c, x, old, back) {
@@ -805,8 +810,16 @@ function edit(c, x, old, back) {
 const table = (head, rows, title = 'Show as a table') => el('details', {}, el('summary', {}, title), el('div', { class: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, head.map(h => el('th', {}, h)))), el('tbody', {}, rows.map(r => el('tr', {}, r.map(c => el('td', {}, c instanceof Node ? c : String(c)))))))));
 const option = (val, [v, t]) => el('option', { value: v, selected: String(v) === String(val) }, t);
 const pick = (id, name, opts, val, fn) => el('div', {}, el('label', { for: id }, name), el('select', { id, onchange: e => { fn(e.target.value); render(); $('#' + id)?.focus(); } }, opts.map(o => o.group ? o.items.length ? el('optgroup', { label: o.group }, o.items.map(i => option(val, i))) : null : option(val, o)).filter(Boolean)));
+// A "?" with the explanations behind it. It stays open or closed while the app is open. Without any text there is no "?"
+const opened = {};
+function explained(key, main, ...lines) {
+  const text = lines.filter(Boolean); if (!text.length) return main;
+  const box = el('div', { class: 'about small soft', id: 'about-' + key, hidden: !opened[key] }, text.map(t => el('p', {}, t)));
+  const q = button('?', () => { opened[key] = box.hidden; box.hidden = !box.hidden; q.setAttribute('aria-expanded', String(!box.hidden)); }, { class: 'q', 'aria-label': 'About this chart', title: 'About this chart', 'aria-controls': box.id, 'aria-expanded': String(!box.hidden) });
+  return [el('div', { class: 'head' }, main || el('div'), q), box];
+}
 const PERIODS = [[0, 'Everything'], [730, 'Last 2 years'], [365, 'Last year'], [180, 'Last 6 months']];
-const P = { x: null, days: 730, m: 'best', v: 'all', proj: true }, REST = 'Other variants';
+const P = { x: null, days: 730, m: 'best', v: 'all', proj: false }, REST = 'Other variants';
 function progressView() {
   const dated = x => Core.withSets(M, x.key).filter(e => e.d), can = M.active.filter(x => x.kind !== 'done'), gone = M.archived.filter(x => x.kind !== 'done' && dated(x).length);
   const x = [...can, ...gone].find(x => x.key === P.x) || can.find(x => dated(x).length) || can[0];
@@ -825,14 +838,14 @@ function progressView() {
     el('div', { class: 'filters' }, pick('pi', 'Exercise', [...can.map(x => [x.key, x.name]), { group: 'Archived', items: gone.map(x => [x.key, x.name]) }], P.x, v => { P.x = v; P.v = 'all'; }), pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; }), pick('pm', 'Measure', [['best', 'Best set'], ['total', 'Total of all sets']], P.m, v => { P.m = v; }), pick('pv', 'Variant', [['all', 'All variants'], ...vs.map(v => [v, v])], P.v, v => { P.v = v; }),
       el('label', { class: 'switch' }, el('input', { type: 'checkbox', id: 'proj', checked: P.proj, onchange: e => { P.proj = e.target.checked; render(); $('#proj').focus(); } }), 'Show projection')),
     el('div', { class: 'card' },
-      now ? el('div', { class: 'tiles' }, tile(`${what}, latest (${nm(lastV)})`, now.y, when(now)), tile('Highest ever', top.y, top.est ? 'before Feb 2022' : when(top)), line ? tile('Projected', 'about ' + Math.round(end[1]), `by ${day(end[0], { day: 'numeric', month: 'short', year: 'numeric' })}, likely ${Math.round(end[2])} to ${Math.round(end[3])}`) : null) : null,
+      explained('chart', now ? el('div', { class: 'tiles' }, tile(`${what}, latest (${nm(lastV)})`, now.y, when(now)), tile('Highest ever', top.y, top.est ? 'before Feb 2022' : when(top)), line ? tile('Projected', 'about ' + Math.round(end[1]), `by ${day(end[0], { day: 'numeric', month: 'short', year: 'numeric' })}, likely ${Math.round(end[2])} to ${Math.round(end[3])}`) : null) : null,
+        pts.some(p => p.est) && 'Entries before February 2022 have no date in your spreadsheet, so they are spaced at an estimated 12 days per cycle.',
+        undated && `${undated} older entries have no date, so they are not in the chart. See them under Exercises.`),
       groups.length > 1 ? el('div', { class: 'legend' }, groups.map(g => el('span', {}, el('i', { style: 'background:' + g.c }), nm(g.n)))) : null,
       pts.length ? chart({ points: pts, groups, proj: line ? pr : null, zero: true, unit, from, label: `${what} for ${x.name} over time. Use the arrow keys to read each point.`, tip: p => [el('b', {}, setsText(x, p)), el('div', {}, `${what} ${p.y}${p.v === 'Standard' ? '' : ' · ' + p.v}`), el('div', { class: 'soft' }, (p.around ? 'around ' : '') + fmt(p.d)), extra(p) ? el('div', { class: 'soft' }, extra(p)) : ''] })
         : el('p', { class: 'soft' }, all.length ? 'No entries in this period. Try a longer one.' : 'No entries with a date yet.'),
       pr && pts.length ? el('p', { class: 'small soft', style: 'margin-top:8px' }, line ? `The dashed line continues the trend of your last ${pr.n} entries of this variant (${fmt(pr.first)} to ${fmt(pr.last)}), with changes slowing over time. The shaded area is the likely range. It is a guide, not a promise.` : `No projection here, because ${pr.why}.`) : null,
       !one && mixed ? el('p', { class: 'small soft' }, 'Holds are measured in seconds, so they have their own chart: choose them under Variant.') : null,
-      pts.some(p => p.est) ? el('p', { class: 'small soft' }, 'Entries before February 2022 have no date in your spreadsheet, so they are spaced at an estimated 12 days per cycle.') : null,
-      undated ? el('p', { class: 'small soft' }, `${undated} older entries have no date, so they are not in the chart. See them under Exercises.`) : null,
       pts.length ? table(['Date', 'Sets', 'Variant', what, 'Note'], pts.slice().reverse().map(p => [when(p), setsText(x, p), p.v, p.y, extra(p)])) : null)];
 }
 
@@ -845,9 +858,9 @@ function weightView() {
   const remove = w => button('Delete', () => commit([{ id: 'w|' + w.d, del: 1, base: Store.map.get('w|' + w.d)?.seen }], `${w.y} kg deleted.`), { class: 'danger', style: 'padding:2px 10px', 'aria-label': `Delete ${w.y} kg, ${fmt(w.d)}` });
   return [el('h1', {}, 'Weight'), el('div', { class: 'filters' }, pick('wp', 'Period', PERIODS, wd, v => { wd = +v; })),
     el('div', { class: 'today' },
-      el('div', { class: 'card' }, last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
+      el('div', { class: 'card' }, explained('weight', last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
+          M.weight.length > 50 && 'The spreadsheet repeated your weight every day. Here you see only the days it changed.'),
         pts.length ? chart({ points: pts, groups: [{ n: 'w', c: 'var(--s1)' }], unit: 'kg', breakDays: 100, from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
-        M.weight.length > 50 ? el('p', { class: 'small soft' }, 'The spreadsheet repeated your weight every day. Here you see only the days it changed.') : null,
         pts.length ? table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, remove(p)]), 'Show all weigh-ins') : null),
       el('form', { class: 'card form', onsubmit: save }, el('h2', { style: 'margin:0' }, 'Add a weigh-in'), el('div', {}, el('label', { for: 'kg' }, 'Weight (kg)'), kg), el('div', {}, el('label', { for: 'wdate' }, 'Day'), dt), el('div', {}, el('button', { class: 'primary' }, 'Save'))))];
 }
