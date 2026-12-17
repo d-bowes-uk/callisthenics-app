@@ -86,6 +86,7 @@ table{border-collapse:collapse;width:100%;font-size:.875rem}th,td{text-align:lef
 .grid{min-width:1500px}.grid th{position:sticky;top:0;background:var(--card);z-index:1;box-shadow:0 1px 0 var(--axis)}.grid tr>:first-child{position:sticky;left:0;background:var(--card);white-space:nowrap}.grid thead tr>:first-child{z-index:2}
 .grid td{padding:2px}.grid td:first-child{padding:8px 10px}.grid td button{border:0;background:none;width:100%;text-align:left;padding:6px 8px;border-radius:6px;min-height:36px}.grid td button:hover{background:var(--wash)}
 .grid small{display:block;color:var(--ink2);line-height:1.3}.hit{background:var(--wash)!important}
+.picks{max-height:50vh;overflow:auto}#dlg ul{margin:0;padding-left:20px;display:grid;gap:6px}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line)}.row:first-of-type{border:0}.row>:first-child{flex:1 1 8rem;min-width:0}
 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
 dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog[closedby]{width:min(780px,92vw)}/* Settings */dialog:has(.entries){width:min(720px,92vw)}dialog::backdrop{background:rgba(0,0,0,.4)}
@@ -136,7 +137,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='3.1';
+const VERSION='3.2';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -178,6 +179,19 @@ const Core = (() => {
       if (alt && win.r.del) [win, alt] = [alt, null];        // never let an unseen change disappear behind a delete
       if (alt?.r.del) alt = null;
       out.set(id, { ...win.r, by: win.by, seen: list[0].r.t, ...(alt ? { alt: { ...alt.r, by: alt.by } } : {}) });
+    }
+    return out;
+  }
+
+  // What would have to be saved so that now holds the same as then. Both are merged records. Who saved a record, and when, does not count.
+  // recs are the records to save; back, changed and gone are the ids that come back, change and go.
+  const ABOUT = new Set(['t', 'p', 'by', 'seen', 'alt', 'base']), live = r => !!r && !r.del;
+  const bare = r => content(Object.fromEntries(Object.entries(r).filter(([k, v]) => !ABOUT.has(k) && v != null && v !== '' && v !== false && !(Array.isArray(v) && !v.length))));
+  function restore(then, now) {
+    const out = { recs: [], back: [], changed: [], gone: [] };
+    for (const id of new Set([...then.keys(), ...now.keys()])) {
+      const a = then.get(id), b = now.get(id), what = live(a) ? !live(b) ? 'back' : bare(a) !== bare(b) ? 'changed' : null : live(b) ? 'gone' : null;
+      if (what) { out[what].push(id); out.recs.push(what === 'gone' ? { id, del: 1, base: b.seen } : { ...a, base: b?.seen }); }
     }
     return out;
   }
@@ -269,7 +283,7 @@ const Core = (() => {
     return parts;
   }
 
-  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth };
+  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, restore, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -286,7 +300,7 @@ const Store = (() => {
     const all = drafts(); if (d) all[id] = d; else delete all[id];
     try { localStorage.setItem(DRAFTS, JSON.stringify(all)); spare = null; return true; } catch { spare = all; return false; }
   };
-  let dir = null, own = null, map = new Map(), damaged = [], problem = null, stamp = '', queue = Promise.resolve();
+  let dir = null, own = null, map = new Map(), damaged = [], problem = null, history = false, stamp = '', queue = Promise.resolve();
 
   // The browser keeps the folder between visits here
   const remember = (mode, act) => new Promise((ok, no) => {
@@ -338,6 +352,7 @@ const Store = (() => {
       : !good.some(f => f.name === HISTORY) && good.some(f => f.data.history) ? 'no-history'
       : !mine ? 'own-missing' : null;
     if (mine) own = mine.data;
+    history = good.some(f => f.name === HISTORY);
     const changed = now !== stamp; stamp = now;
     if (changed) map = Core.merge(good.map(f => f.data));
     return changed;
@@ -391,17 +406,25 @@ const Store = (() => {
   /* Backups: one file holding a copy of every tracker file */
   const backups = async () => {
     const d = await maybe(dir.getDirectoryHandle('Backups')), list = [];
-    if (d) for await (const item of d.values()) { const m = item.kind === 'file' && item.name.match(/^backup_(\d{4}-\d\d-\d\d)_(\d{4}).*\.json$/); if (m) list.push({ name: item.name, day: m[1], at: m[1] + m[2] }); }
-    return list.sort((a, b) => a.at < b.at ? 1 : -1);
+    if (d) for await (const item of d.values()) { const m = item.kind === 'file' && item.name.match(/^backup_(\d{4}-\d\d-\d\d)_(\d{4}(?:\d\d)?)_.*\.json$/); if (m) list.push({ name: item.name, day: m[1], time: m[2].slice(0, 2) + ':' + m[2].slice(2, 4), at: m[1] + m[2].padEnd(6, '0') }); }
+    return list.sort((a, b) => a.at + a.name < b.at + b.name ? 1 : -1);
   };
   const backup = () => locked(async () => {
     const { good, bad } = await scan(dir);
     if (bad.length) throw new Error('A file in the folder is damaged');
-    const d = await dir.getDirectoryHandle('Backups', { create: true }), now = new Date(), hm = String(now.getHours()).padStart(2, '0') + String(now.getMinutes()).padStart(2, '0');
-    const name = `backup_${Core.iso(now)}_${hm}_${ownName().replace(/^tracker_/, '')}`;
-    await put(d, name, JSON.stringify({ app: Core.APP, kind: 'backup', saved: now.toISOString(), files: Object.fromEntries(good.map(f => [f.name, f.body])) }));
+    const d = await dir.getDirectoryHandle('Backups', { create: true }), now = new Date(), hms = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2, '0')).join('');
+    const first = `backup_${Core.iso(now)}_${hms}_${ownName().replace(/^tracker_/, '')}`; let name = first;
+    for (let n = 2; await maybe(d.getFileHandle(name)); n++) name = first.replace(/\.json$/, `_${n}.json`);        // never over another backup
+    try { await put(d, name, JSON.stringify({ app: Core.APP, kind: 'backup', saved: now.toISOString(), files: Object.fromEntries(good.map(f => [f.name, f.body])) })); } catch (e) { await d.removeEntry(name).catch(() => {}); throw e; }        // half a backup must not look like one
     return name;
   });
+  // The records in a backup, put together the same way as the files in the folder
+  const openBackup = async name => {
+    let files; try { files = JSON.parse(await text(await dir.getDirectoryHandle('Backups'), name)); } catch (e) { throw e instanceof SyntaxError ? new Error('This backup is damaged or only partly copied') : e; }
+    if (files?.app !== Core.APP || files.kind !== 'backup' || !files.files || !Object.keys(files.files).length) throw new Error('This is not a backup of the tracker');
+    if (history && !files.files[HISTORY]) throw new Error('This backup does not have your spreadsheet history in it');        // restoring it would remove all of that
+    try { return Core.merge(Object.values(files.files).map(Core.readFile)); } catch (e) { throw new Error(e instanceof SyntaxError ? 'A file in this backup is damaged' : 'This backup can’t be used: ' + e.message); }
+  };
   const weekly = async () => {
     if (problem) return null;
     const last = (await backups())[0];
@@ -429,7 +452,7 @@ const Store = (() => {
   });
 
   return {
-    HISTORY, prefs, setPref, drafts, setDraft, rememberedFolder, inspect, connect, reopen, refresh: () => locked(refresh), save, backup, backups, weekly, repair, canRepair, ownName,
+    HISTORY, prefs, setPref, drafts, setDraft, rememberedFolder, inspect, connect, reopen, refresh: () => locked(refresh), save, backup, backups, openBackup, weekly, repair, canRepair, ownName,
     supported: () => 'showDirectoryPicker' in window,
     get folder() { return dir?.name; }, get map() { return map; }, get problem() { return problem; }, get damaged() { return damaged; }, get open() { return !!dir; },
   };
@@ -1053,13 +1076,56 @@ async function settings() {
     const rename = async () => { const n = name.value.trim(); if (!n || n === Store.prefs.device) { name.value = Store.prefs.device; return; } const was = Store.prefs.device; Store.setPref('device', n); if (!await write([])) { Store.setPref('device', was); name.value = was; } };
     parts.push(el('div', {}, el('label', { for: 'dname' }, 'Name of this device'), name),
       el('div', {}, el('span', { class: 'lab' }, 'Your data'), el('p', { class: 'small soft', style: 'margin-bottom:8px' }, `Folder: ${Store.folder}. This device saves to ${Store.ownName()}.`),
-        el('div', { class: 'actions' }, button('Back up now', async e => { e.target.disabled = true; try { await Store.backup(); await last(); status.textContent = 'Backup saved. ' + status.textContent; } catch (err) { status.textContent = 'No backup made. ' + explain(err); } e.target.disabled = false; }), button('Use a different folder', () => { d.close(); leave(() => connectView()); })), status));
+        el('div', { class: 'actions' }, button('Back up now', async e => { e.target.disabled = true; try { await Store.backup(); await last(); status.textContent = 'Backup saved. ' + status.textContent; } catch (err) { status.textContent = 'No backup made. ' + explain(err); } e.target.disabled = false; }), button('Restore a backup…', () => { const open = !!editing; d.close(); leave(() => { if (open) render(); restoreList(); }); }), button('Use a different folder', () => { d.close(); leave(() => connectView()); })), status));
     name.addEventListener('change', rename); last();
   }
   d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions' }, button('Done', () => d.close(), { class: 'primary' }), button('Default settings', reset), told)));
   d.setAttribute('closedby', 'any');          // a click outside closes Settings. Other windows hold typing, so they stay open
   if (!d.open) d.showModal();
   d.scrollTop = 0;
+}
+
+/* ---------- Restoring a backup ---------- */
+const at = b => `${fmt(b.day)}, ${b.time}`;
+// Looks at the folder first, so that the comparison is with the newest data
+async function fresh() {
+  if (await Store.refresh()) { sync(); if (!$('#kg')?.value) render(); }
+  notice(); if (Store.problem) throw new Error('Saving is off until the problem shown at the top is fixed');
+}
+function ask(...kids) { const d = $('#dlg'); d.replaceChildren(el('div', { class: 'form' }, kids)); d.setAttribute('closedby', 'any'); if (!d.open) d.showModal(); d.scrollTop = 0; d.querySelector('.actions button:last-child').focus(); }
+async function restoreList() {
+  const msg = el('p', { class: 'alert', role: 'alert' }), list = el('div', { class: 'picks' });
+  ask(el('div', {}, el('h2', { style: 'margin:0 0 4px' }, 'Restore a backup'), el('p', { class: 'small soft' }, 'Choose one to see what would change. Nothing happens yet.')), list, msg, el('div', { class: 'actions' }, button('Back', settings)));
+  let all; try { all = await Store.backups(); } catch (e) { msg.textContent = explain(e); return; }
+  if (!all.length) { msg.textContent = 'No backups yet.'; return; }
+  const rows = all.map((b, k) => { const info = el('div', { class: 'small soft' }, k ? '' : 'Newest'), see = button('See changes', () => restoreAsk(b), { 'aria-label': `See changes, ${at(b)}` }); list.append(el('div', { class: 'row' }, el('div', {}, el('b', {}, at(b)), info), see)); return { b, k, info, see }; });
+  for (const { b, k, info, see } of rows) {
+    if (!list.isConnected) return;
+    try { const n = [...(await Store.openBackup(b.name)).values()].filter(r => !r.del && /^[eo]\|/.test(r.id)).length; info.textContent = `${n.toLocaleString('en-GB')} entries` + (k ? '' : ' · newest'); } catch (e) { info.textContent = explain(e); see.disabled = true; }
+  }
+}
+const KINDS = [[/^[eo]\|/, 'entry', 'entries'], [/^w\|/, 'weigh-in', 'weigh-ins'], [/^x\|/, 'exercise', 'exercises'], [/^c\|/, 'cycle note or date', 'cycle notes or dates'], [/^s\|/, 'list of quick tags', 'lists of quick tags']];
+// For example: 2 entries and 1 weigh-in
+const counted = ids => { const t = KINDS.map(([r, one, many]) => [ids.filter(i => r.test(i)).length, one, many]).filter(([n]) => n).map(([n, one, many]) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`); return t.length > 1 ? t.slice(0, -1).join(', ') + ' and ' + t.at(-1) : t[0]; };
+async function restoreAsk(b, news) {
+  const msg = el('p', { class: 'alert', role: 'alert' }, news || ''), back = button('Back', restoreList); let then, plan;
+  try { await fresh(); then = await Store.openBackup(b.name); plan = Core.restore(then, Store.map); } catch (e) { return ask(el('h2', { style: 'margin:0' }, 'This backup can’t be restored now'), el('p', {}, explain(e)), el('div', { class: 'actions' }, back)); }
+  const line = (ids, text) => ids.length ? el('li', {}, counted(ids) + text) : null, go = button('Restore this backup', async () => {
+    go.disabled = back.disabled = true; msg.textContent = '';
+    try {
+      await fresh();
+      if (JSON.stringify(Core.restore(then, Store.map)) !== JSON.stringify(plan)) return restoreAsk(b, 'Your data has just changed, so please check this list again.');
+      await Store.backup();
+    } catch (e) { msg.textContent = 'Nothing was changed. ' + explain(e); go.disabled = back.disabled = false; return; }
+    const kg = $('#kg')?.value, date = $('#wdate')?.value;
+    $('#dlg').close(); await commit(plan.recs, `Restored the backup of ${at(b)}.`);
+    if (kg && $('#kg')) { $('#kg').value = kg; $('#wdate').value = date; }
+  }, { class: 'primary', disabled: !plan.recs.length });
+  const twice = [...then.values()].filter(r => r.alt && !Store.map.get(r.id)?.alt);          // only the newest version comes back, so show the other one
+  ask(el('h2', { style: 'margin:0' }, `Go back to ${at(b)}?`),
+    plan.recs.length ? el('ul', {}, line(plan.back, ' will come back, because you deleted them since then'.replace('them', plan.back.length === 1 ? 'it' : 'them')), line(plan.changed, ' will change back to how ' + (plan.changed.length === 1 ? 'it was' : 'they were')), line(plan.gone, ' will be removed, because ' + (plan.gone.length === 1 ? 'it is' : 'they are') + ' not in this backup')) : el('p', {}, 'Nothing would change. Your data is the same as in this backup.'),
+    ...twice.map(r => { const x = M.ex.find(x => x.key === r.id.split('|')[2]) || { name: 'An exercise' }; return el('p', { class: 'small' }, `⚠ ${x.name}, ${when(r)}: this backup has two versions. Only the newest one (${cellText(x, r)}) can be restored. The other one is: ${cellText(x, r.alt)}.`); }),
+    plan.recs.length ? el('p', { class: 'small soft' }, 'The app makes a backup of today’s data first, and you can undo this afterwards. Your other devices will follow.') : null, msg, el('div', { class: 'actions' }, go, back));
 }
 
 /* ---------- Opening the data folder ---------- */
@@ -1132,7 +1198,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) look
 // Today keeps what you type. The other forms do not, so the browser asks before closing.
 let dirty = false;
 for (const type of ['input', 'click']) $('#dlg').addEventListener(type, e => { if (e.target.closest(type === 'input' ? 'form' : 'form .chips button, form .setbtn')) dirty = true; });
-$('#dlg').addEventListener('close', () => { dirty = false; $('#dlg').removeAttribute('closedby'); });
+$('#dlg').addEventListener('close', () => { if ($('#dlg').open) return; dirty = false; $('#dlg').removeAttribute('closedby'); });        // another window may have opened in its place
 addEventListener('beforeunload', e => { if (busy || dirty || edited() || $('#kg')?.value || !kept && formId && worth(Store.drafts()[formId])) e.preventDefault(); });
 $('#gear').onclick = settings;
 $('#undo').onclick = e => { if (e.detail < 2) undo(); };         // a double-click undoes one change, not two
