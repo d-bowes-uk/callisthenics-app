@@ -124,7 +124,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='2.8';
+const VERSION='2.9';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -420,8 +420,8 @@ function chart({points,groups,proj,zero,unit,breakDays=45,from,label,tip}){
     if(proj){const q=proj.line,e=q.at(-1),now=X(ms(today()));
       g.append(svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[3])}`).join('L')+'L'+q.slice().reverse().map(p=>`${X(p[0])},${Y(p[2])}`).join('L')+'Z',fill:proj.c,opacity:.14}),svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[1])}`).join('L'),fill:'none',stroke:proj.c,'stroke-width':2,'stroke-dasharray':'6 4'}),
        svg('text',{x:X(e[0])+8,y:Y(e[1])+4,style:'fill:var(--ink);font-weight:600'},`about ${Math.round(e[1])}`),svg('line',{x1:now,x2:now,y1:T,y2:H-B,stroke:'var(--ink2)'}),svg('text',{x:now,y:T-8,'text-anchor':'middle'},'Today'));}
-    for(const grp of groups.filter(q=>q.c!=='var(--other)')){let dd='',prev=null;for(const p of points.filter(p=>p.g===grp.n)){const t=ms(p.d);dd+=(prev!=null&&(t-prev)/DAY<=breakDays?'L':'M')+X(t)+','+Y(p.y);prev=t;}g.append(svg('path',{d:dd,fill:'none',stroke:grp.c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}));}
-    const r=points.length>90||W<600?2.5:4;points.forEach((p,k)=>g.append(svg('circle',{cx:X(xs[k]),cy:Y(p.y),r,fill:groups.find(q=>q.n===p.g).c,stroke:'var(--card)','stroke-width':r>3?2:1})));
+    for(const grp of groups.filter(q=>q.c!=='var(--other)')){let dd='',prev=null;for(const p of points.filter(p=>p.line===grp.n)){const t=ms(p.d);dd+=(prev!=null&&(t-prev)/DAY<=breakDays?'L':'M')+X(t)+','+Y(p.y);prev=t;}g.append(svg('path',{d:dd,fill:'none',stroke:grp.c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}));}
+    const r=points.length>90||W<600?2.5:4;points.forEach((p,k)=>g.append(svg('circle',{cx:X(xs[k]),cy:Y(p.y),r,fill:groups.find(q=>q.n===p.line).c,stroke:'var(--card)','stroke-width':r>3?2:1})));
     if(!proj){const p=points.at(-1);g.append(svg('text',{x:X(ms(p.d))+9,y:Y(p.y)+4,style:'fill:var(--ink);font-weight:600'},p.y));}
     const ring=svg('circle',{r:7,fill:'none',stroke:'var(--ink)','stroke-width':2,visibility:'hidden'}),hair=svg('line',{y1:T,y2:H-B,stroke:'var(--axis)',visibility:'hidden'});g.append(hair,ring);
     let cur=points.length;
@@ -814,9 +814,9 @@ function progressView() {
   if (P.x !== x.key) { P.x = x.key; P.v = 'all'; }
   const vs = Core.byUse(dated(x)), secs = v => Core.isSecs(x, v); if (P.v !== 'all' && !vs.includes(P.v)) P.v = 'all';
   const mixed = vs.some(secs) && !vs.every(secs), one = P.v !== 'all', c1 = v => one && colour(x, v) === 'var(--other)' ? 'var(--s1)' : colour(x, v), nm = v => v === 'Standard' ? 'Standard ' + x.name.toLowerCase() : v;
-  const all = dated(x).filter(e => one ? e.v === P.v : !mixed || !secs(e.v)).map(e => ({ ...e, y: P.m === 'best' ? Math.max(...e.s) : sum(e.s), g: c1(e.v) === 'var(--other)' ? REST : e.v })).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+  const all = dated(x).filter(e => one ? e.v === P.v : !mixed || !secs(e.v)).map(e => ({ ...e, y: P.m === 'best' ? Math.max(...e.s) : sum(e.s), line: c1(e.v) === 'var(--other)' ? REST : e.v })).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
   const from = P.days ? ms(today()) - P.days * DAY : null, pts = all.filter(e => !from || ms(e.d) >= from);
-  const groups = [...vs, REST].filter(n => pts.some(p => p.g === n)).map(n => ({ n, c: n === REST ? 'var(--other)' : c1(n) }));
+  const groups = [...vs, REST].filter(n => pts.some(p => p.line === n)).map(n => ({ n, c: n === REST ? 'var(--other)' : c1(n) }));
   const unit = all.length && secs(all.at(-1).v) ? 'Secs' : 'Reps', what = P.m === 'best' ? 'Best set' : 'Total';
   const lastV = all.at(-1)?.v, ref = all.filter(e => e.v === lastV), now = ref.at(-1), top = now && ref.reduce((a, b) => b.y >= a.y ? b : a);
   const pr = P.proj && now ? { ...Core.project(ref, today()), c: c1(lastV) === 'var(--other)' ? 'var(--ink2)' : c1(lastV) } : null, line = pr?.line, end = line?.at(-1), undated = (M.old[x.key] || []).length;
@@ -839,7 +839,7 @@ function progressView() {
 /* ---------- Weight ---------- */
 let wd = 0;
 function weightView() {
-  const from = wd ? ms(today()) - wd * DAY : null, pts = M.weight.filter(w => !from || ms(w.d) >= from).map(w => ({ d: w.d, y: w.kg, g: 'w' })), last = M.weight.at(-1);
+  const from = wd ? ms(today()) - wd * DAY : null, pts = M.weight.filter(w => !from || ms(w.d) >= from).map(w => ({ d: w.d, y: w.kg, line: 'w' })), last = M.weight.at(-1);
   const kg = el('input', { id: 'kg', type: 'number', inputmode: 'decimal', step: '0.1', min: 30, max: 250, required: true, placeholder: last?.kg ?? '' }), dt = el('input', { id: 'wdate', type: 'date', required: true, value: today(), max: today() });
   const save = e => { e.preventDefault(); const id = 'w|' + dt.value, old = M.weight.find(w => w.d === dt.value); commit([{ id, kg: +kg.value, base: Store.map.get(id)?.seen }], `${kg.value} kg saved for ${fmt(dt.value)}${old ? `, replacing ${old.kg} kg` : ''}.`); };
   const remove = w => button('Delete', () => commit([{ id: 'w|' + w.d, del: 1, base: Store.map.get('w|' + w.d)?.seen }], `${w.y} kg deleted.`), { class: 'danger', style: 'padding:2px 10px', 'aria-label': `Delete ${w.y} kg, ${fmt(w.d)}` });
