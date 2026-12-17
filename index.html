@@ -139,7 +139,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='3.4';
+const VERSION='3.5';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -465,6 +465,7 @@ const Store = (() => {
 })();
 
 /* ---------- Charts ---------- */
+const LINE=1;        // the thickness of every graph line, in pixels
 function nice(lo,hi,n=5){const raw=(hi-lo)/n||1,p=10**Math.floor(Math.log10(raw)),st=[1,2,5,10].map(x=>x*p).find(x=>x>=raw),a=Math.floor(lo/st)*st,b=Math.max(a+st,Math.ceil(hi/st)*st),t=[];for(let v=a;v<=b+st/2;v+=st)t.push(+v.toFixed(6));return t;}
 // stairs: the value stays the same until the next point. lead is the value at the start of the period
 function chart({points,groups,proj,trend,stairs,lead,zero,unit,breakDays=45,from,label,tip}){
@@ -480,11 +481,11 @@ function chart({points,groups,proj,trend,stairs,lead,zero,unit,breakDays=45,from
     for(let y=new Date(x0).getUTCFullYear(),m=0;Date.UTC(y,m)<=x1;m+=step){const t=Date.UTC(y,m),px=X(t);if(t<x0||px-last<48||px>W-R)continue;last=px;g.append(svg('text',{x:px,y:H-8,'text-anchor':'middle'},day(t,step===12?{year:'numeric'}:{month:'short',year:'2-digit'})));}
     for(let k=1;k<xs.length;k++){const gap=(xs[k]-xs[k-1])/DAY,a=X(xs[k-1])+5,b=X(xs[k])-5;if(gap>=60&&breakDays<60&&b-a>16){g.append(svg('rect',{x:a,y:T,width:b-a,height:H-T-B,fill:'var(--axis)',opacity:.18}));if(b-a>34)g.append(svg('text',{x:(a+b)/2,y:T-8,'text-anchor':'middle'},`${Math.round(gap/7)} wk gap`));}}
     if(proj){const q=proj.line,e=q.at(-1),now=X(ms(today()));
-      g.append(svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[3])}`).join('L')+'L'+q.slice().reverse().map(p=>`${X(p[0])},${Y(p[2])}`).join('L')+'Z',fill:proj.c,opacity:.14}),svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[1])}`).join('L'),fill:'none',stroke:proj.c,'stroke-width':2,'stroke-dasharray':'6 4'}),
+      g.append(svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[3])}`).join('L')+'L'+q.slice().reverse().map(p=>`${X(p[0])},${Y(p[2])}`).join('L')+'Z',fill:proj.c,opacity:.14}),svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[1])}`).join('L'),fill:'none',stroke:proj.c,'stroke-width':LINE,'stroke-dasharray':'6 4'}),
        svg('text',{x:X(e[0])+8,y:Y(e[1])+4,style:'fill:var(--ink);font-weight:600'},`about ${Math.round(e[1])}`),svg('line',{x1:now,x2:now,y1:T,y2:H-B,stroke:'var(--ink2)'}),svg('text',{x:now,y:T-8,'text-anchor':'middle'},'Today'));}
     // The general direction: a subtle dotted line behind the real numbers
-    if(trend)g.append(svg('path',{class:'trend',d:'M'+trend.map(p=>X(p[0])+','+Y(p[1])).join('L'),fill:'none',stroke:'var(--s1)','stroke-width':2.5,'stroke-dasharray':'0 6','stroke-linecap':'round',opacity:.75}));
-    for(const grp of groups.filter(q=>q.c!=='var(--other)')){let dd=lead!=null?`M${X(x0)},${Y(lead)}`:'',prev=lead!=null?x0:null;for(const p of points.filter(p=>p.line===grp.n)){const t=ms(p.d);dd+=stairs&&prev!=null?`H${X(t)}V${Y(p.y)}`:(prev!=null&&(t-prev)/DAY<=breakDays?'L':'M')+X(t)+','+Y(p.y);prev=t;}g.append(svg('path',{d:dd,fill:'none',stroke:grp.c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}));}
+    if(trend)g.append(svg('path',{class:'trend',d:'M'+trend.map(p=>X(p[0])+','+Y(p[1])).join('L'),fill:'none',stroke:'var(--s1)','stroke-width':LINE,'stroke-dasharray':'2 4'}));
+    for(const grp of groups.filter(q=>q.c!=='var(--other)')){let dd=lead!=null?`M${X(x0)},${Y(lead)}`:'',prev=lead!=null?x0:null;for(const p of points.filter(p=>p.line===grp.n)){const t=ms(p.d);dd+=stairs&&prev!=null?`H${X(t)}V${Y(p.y)}`:(prev!=null&&(t-prev)/DAY<=breakDays?'L':'M')+X(t)+','+Y(p.y);prev=t;}g.append(svg('path',{d:dd,fill:'none',stroke:grp.c,'stroke-width':LINE,'stroke-linejoin':'round','stroke-linecap':'round'}));}
     if(!stairs||points.length===1){const r=points.length>90||W<600?2.5:4;points.forEach((p,k)=>g.append(svg('circle',{cx:X(xs[k]),cy:Y(p.y),r,fill:groups.find(q=>q.n===p.line).c,stroke:'var(--card)','stroke-width':r>3?2:1})));}
     if(!proj){const p=points.at(-1);g.append(svg('text',{x:X(ms(p.d))+9,y:Y(p.y)+4,style:'fill:var(--ink);font-weight:600'},p.y));}
     const ring=svg('circle',{r:7,fill:'none',stroke:'var(--ink)','stroke-width':2,visibility:'hidden'}),hair=svg('line',{y1:T,y2:H-B,stroke:'var(--axis)',visibility:'hidden'});g.append(hair,ring);
@@ -503,9 +504,9 @@ function chart({points,groups,proj,trend,stairs,lead,zero,unit,breakDays=45,from
 function spark(points,x0,now){
   const W=240,H=64,x1=ms(today()),X=t=>3+(t-x0)/(x1-x0||1)*(W-8),top=Math.max(1,...points.map(p=>p.y)),Y=v=>H-4-v/top*(H-10),s=svg('svg',{viewBox:`0 0 ${W} ${H}`,preserveAspectRatio:'none','aria-hidden':'true'});
   s.append(svg('line',{x1:0,x2:W,y1:H-1,y2:H-1,stroke:'var(--line)','vector-effect':'non-scaling-stroke'}));
-  for(const mine of[false,true]){let d='',v,t0;
-    for(const p of points){if((p.v===now)!==mine)continue;const t=ms(p.d),join=v===p.v&&(t-t0)/DAY<=45;d+=(join?'L':'M')+X(t)+','+Y(p.y)+(join?'':'h.01');v=p.v;t0=t;}
-    if(d)s.append(svg('path',{d,fill:'none',stroke:mine?'var(--s1)':'var(--other)','stroke-width':mine?2.5:2,'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}));}
+  for(const mine of[false,true]){const runs=[],draw=(d,w)=>d&&s.append(svg('path',{d,fill:'none',stroke:mine?'var(--s1)':'var(--other)','stroke-width':w,'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}));let v,t0;
+    for(const p of points){if((p.v===now)!==mine)continue;const t=ms(p.d),at=X(t)+','+Y(p.y);if(v===p.v&&(t-t0)/DAY<=45)runs.at(-1).push(at);else runs.push([at]);v=p.v;t0=t;}
+    draw(runs.filter(r=>r.length>1).map(r=>'M'+r.join('L')).join(''),LINE);draw(runs.filter(r=>r.length===1).map(r=>'M'+r+'h.01').join(''),3);}        // a session on its own is a dot
   return s;
 }
 // One square for each week, one row for each year, the newest year first
