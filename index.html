@@ -63,6 +63,8 @@ label,.lab{display:block;font-weight:600;margin:0 0 4px}
 .today{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:20px;align-items:start}
 .form{display:grid;gap:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .sets{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:6px}.sets label{font-weight:400;font-size:.8rem;color:var(--ink2);margin:0}.sets input:not([type=checkbox]){width:76px;font-size:1.5rem;font-weight:600;text-align:center;padding:8px 4px;appearance:textfield;-moz-appearance:textfield}.sets input::-webkit-inner-spin-button{appearance:none;margin:0}.sets input::placeholder{color:var(--axis);font-weight:400}
+/* Settings: the last row with Done stays in view when the window is low */
+.pair{display:flex;flex-wrap:wrap;gap:16px 32px}.foot{position:sticky;bottom:-24px;margin:0 -24px -24px;padding:12px 24px 24px;background:var(--card);border-radius:0 0 14px 14px}
 fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-weight:600;padding:0;margin-bottom:4px}
 .tools{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:1 1 9rem;min-width:0;margin-left:auto}
 .undo{margin:4px 0;min-width:0;max-width:17rem;padding:4px 12px;line-height:1.25;text-align:left}.undo b,.undo small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.undo b{font-size:.875rem}.undo small{font-size:.75rem;color:var(--ink2)}
@@ -137,7 +139,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='3.2';
+const VERSION='3.3';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -544,8 +546,11 @@ const hidden = (x, v) => !!x.vh?.includes(v);
 const usualVariant = x => Core.withSets(M, x.key).filter(e => !hidden(x, e.v)).at(-1)?.v;
 // Using a hidden variant again brings it back to the list
 const unhide = (x, v) => hidden(x, v) ? [exRecord(x, { vh: x.vh.filter(h => h !== v) })] : [];
-// A colour belongs to a variant, whatever the filter. The three most used ones get a colour, the rest are grey.
-const colour = (x, v) => { const k = variants(x).indexOf(v); return k >= 0 && k < 3 ? `var(--s${k + 1})` : 'var(--other)'; };
+// The variant of now: the one on the latest day, as on the overview
+const nowVariant = x => Core.withSets(M, x.key).filter(e => e.d && !e.est).reduce((a, b) => a && a.d > b.d ? a : b, null)?.v ?? lastVariant(x);
+// The variant of now is blue, here and on the overview. The two most used others get a colour, the rest are grey.
+const byColour = x => { const now = nowVariant(x), all = variants(x); return [now, ...all.filter(v => v !== now)]; };
+const colour = (x, v) => { const k = byColour(x).indexOf(v); return k >= 0 && k < 3 ? `var(--s${k + 1})` : 'var(--other)'; };
 const setsText = (x, e) => e.s.map(n => Core.isSecs(x, e.v) && n >= 120 ? `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` : n).join(', ');
 const extra = e => [...(e.g || []), e.n].filter(Boolean).join(', ');
 const cellText = (x, e) => e.s ? setsText(x, e) : e.done ? 'Done' : e.skip ? 'Skipped' : extra(e) || e.x || '';
@@ -931,7 +936,7 @@ function progressView() {
   const mixed = vs.some(secs) && !vs.every(secs), one = P.v !== 'all', c1 = v => one && colour(x, v) === 'var(--other)' ? 'var(--s1)' : colour(x, v), nm = v => v === 'Standard' ? 'Standard ' + x.name.toLowerCase() : v;
   const all = dated(x).filter(e => one ? e.v === P.v : !mixed || !secs(e.v)).map(e => ({ ...e, y: P.m === 'best' ? Math.max(...e.s) : sum(e.s), line: c1(e.v) === 'var(--other)' ? REST : e.v })).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
   const from = P.days ? ms(today()) - P.days * DAY : null, pts = all.filter(e => !from || ms(e.d) >= from);
-  const groups = [...vs, REST].filter(n => pts.some(p => p.line === n)).map(n => ({ n, c: n === REST ? 'var(--other)' : c1(n) }));
+  const groups = [...new Set([nowVariant(x), ...vs, REST])].filter(n => pts.some(p => p.line === n)).map(n => ({ n, c: n === REST ? 'var(--other)' : c1(n) }));
   const unit = all.length && secs(all.at(-1).v) ? 'Secs' : 'Reps', what = P.m === 'best' ? 'Best set' : 'Total';
   const lastV = all.at(-1)?.v, ref = all.filter(e => e.v === lastV), now = ref.at(-1), top = now && ref.reduce((a, b) => b.y >= a.y ? b : a);
   const pr = P.proj && now ? { ...Core.project(ref, today()), c: c1(lastV) === 'var(--other)' ? 'var(--ink2)' : c1(lastV) } : null, line = pr?.line, end = line?.at(-1), undated = (M.old[x.key] || []).length;
@@ -1061,8 +1066,7 @@ async function settings() {
   const group = (key, name, opts) => el('fieldset', {}, el('legend', {}, name), el('div', { class: 'seg' }, opts.map(([v, t, style]) => el('label', { style }, el('input', { type: 'radio', name: key, value: v, checked: (Store.prefs[key] ?? LOOK[key][0]) === v, onchange: () => { Store.setPref(key, v); applyLook(); told.textContent = ''; } }), t))));
   const parts = [group('theme', 'Theme', [['light dark', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']]),
     group('font', 'Font', [['system-ui,sans-serif', 'Device default', 'font-family:system-ui,sans-serif'], ['', 'Clear', 'font-family:"Atkinson Hyperlegible",sans-serif'], ['OpenDyslexic,"Atkinson Hyperlegible",Verdana,sans-serif', 'OpenDyslexic', 'font-family:OpenDyslexic,sans-serif'], ['Verdana,"DejaVu Sans",sans-serif', 'Verdana', 'font-family:Verdana,sans-serif']]),
-    group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]),
-    group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']]),
+    el('div', { class: 'pair' }, group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]), group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']])),
     group('bar', 'How long the Undo message stays', [['8', '8 seconds'], ['15', '15 seconds'], ['30', '30 seconds'], ['0', 'Until I close it']])];
   const told = el('span', { class: 'small soft', role: 'status' });
   const reset = () => {          // the look only: the name of the device and the folder stay
@@ -1079,7 +1083,7 @@ async function settings() {
         el('div', { class: 'actions' }, button('Back up now', async e => { e.target.disabled = true; try { await Store.backup(); await last(); status.textContent = 'Backup saved. ' + status.textContent; } catch (err) { status.textContent = 'No backup made. ' + explain(err); } e.target.disabled = false; }), button('Restore a backup…', () => { const open = !!editing; d.close(); leave(() => { if (open) render(); restoreList(); }); }), button('Use a different folder', () => { d.close(); leave(() => connectView()); })), status));
     name.addEventListener('change', rename); last();
   }
-  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions' }, button('Done', () => d.close(), { class: 'primary' }), button('Default settings', reset), told)));
+  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions foot' }, button('Done', () => d.close(), { class: 'primary' }), button('Default settings', reset), told)));
   d.setAttribute('closedby', 'any');          // a click outside closes Settings. Other windows hold typing, so they stay open
   if (!d.open) d.showModal();
   d.scrollTop = 0;
