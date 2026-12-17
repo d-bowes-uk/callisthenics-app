@@ -123,7 +123,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='2.5';
+const VERSION='2.6';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -924,6 +924,7 @@ function nameDialog(x) {
 }
 
 /* ---------- Settings ---------- */
+// Each setting with its default and what it does. Default settings goes back to these
 const LOOK = {
   theme: ['light dark', v => { document.documentElement.style.colorScheme = v; }],
   font: ['', v => { const s = document.documentElement.style; if (v) s.setProperty('--font', v); else s.removeProperty('--font'); document.documentElement.classList.toggle('wide', v.startsWith('OpenDyslexic')); }],
@@ -934,12 +935,18 @@ const LOOK = {
 const applyLook = () => { for (const k in LOOK) LOOK[k][1](Store.prefs[k] ?? LOOK[k][0]); };
 async function settings() {
   const d = $('#dlg');
-  const group = (key, name, opts) => el('fieldset', {}, el('legend', {}, name), el('div', { class: 'seg' }, opts.map(([v, t, style]) => el('label', { style }, el('input', { type: 'radio', name: key, checked: (Store.prefs[key] ?? LOOK[key][0]) === v, onchange: () => { Store.setPref(key, v); applyLook(); } }), t))));
+  const group = (key, name, opts) => el('fieldset', {}, el('legend', {}, name), el('div', { class: 'seg' }, opts.map(([v, t, style]) => el('label', { style }, el('input', { type: 'radio', name: key, value: v, checked: (Store.prefs[key] ?? LOOK[key][0]) === v, onchange: () => { Store.setPref(key, v); applyLook(); told.textContent = ''; } }), t))));
   const parts = [group('theme', 'Theme', [['light dark', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']]),
     group('font', 'Font', [['', 'Clear', 'font-family:"Atkinson Hyperlegible",sans-serif'], ['OpenDyslexic,"Atkinson Hyperlegible",Verdana,sans-serif', 'OpenDyslexic', 'font-family:OpenDyslexic,sans-serif'], ['Verdana,"DejaVu Sans",sans-serif', 'Verdana', 'font-family:Verdana,sans-serif'], ['system-ui,sans-serif', 'Device default', 'font-family:system-ui,sans-serif']]),
     group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]),
     group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']]),
     group('bar', 'How long the Undo message stays', [['8', '8 seconds'], ['15', '15 seconds'], ['30', '30 seconds'], ['0', 'Until I close it']])];
+  const told = el('span', { class: 'small soft', role: 'status' });
+  const reset = () => {          // the look only: the name of the device and the folder stay
+    for (const k in LOOK) Store.setPref(k);
+    for (const r of d.querySelectorAll('input[type=radio]')) r.checked = r.value === LOOK[r.name][0];
+    applyLook(); told.textContent = 'Back to the defaults';
+  };
   if (Store.open) {
     const name = el('input', { id: 'dname', value: Store.prefs.device, maxlength: 40 }), status = el('p', { class: 'small soft', role: 'status' });
     const last = async () => { try { const b = (await Store.backups())[0]; status.textContent = b ? `Last backup: ${fmt(b.day)}. The app also makes one each week.` : 'No backups yet.'; } catch (e) { status.textContent = explain(e); } };
@@ -949,7 +956,7 @@ async function settings() {
         el('div', { class: 'actions' }, button('Back up now', async e => { e.target.disabled = true; try { await Store.backup(); await last(); status.textContent = 'Backup saved. ' + status.textContent; } catch (err) { status.textContent = 'No backup made. ' + explain(err); } e.target.disabled = false; }), button('Use a different folder', () => { d.close(); leave(() => connectView()); })), status));
     name.addEventListener('change', rename); last();
   }
-  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions' }, button('Done', () => d.close(), { class: 'primary' }))));
+  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions' }, button('Done', () => d.close(), { class: 'primary' }), button('Default settings', reset), told)));
   d.setAttribute('closedby', 'any');          // a click outside closes Settings. Other windows hold typing, so they stay open
   if (!d.open) d.showModal();
   d.scrollTop = 0;
