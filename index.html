@@ -139,7 +139,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='3.3';
+const VERSION='3.4';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -477,9 +477,10 @@ function chart({points,groups,proj,trend,zero,unit,breakDays=45,from,label,tip})
     if(proj){const q=proj.line,e=q.at(-1),now=X(ms(today()));
       g.append(svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[3])}`).join('L')+'L'+q.slice().reverse().map(p=>`${X(p[0])},${Y(p[2])}`).join('L')+'Z',fill:proj.c,opacity:.14}),svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[1])}`).join('L'),fill:'none',stroke:proj.c,'stroke-width':2,'stroke-dasharray':'6 4'}),
        svg('text',{x:X(e[0])+8,y:Y(e[1])+4,style:'fill:var(--ink);font-weight:600'},`about ${Math.round(e[1])}`),svg('line',{x1:now,x2:now,y1:T,y2:H-B,stroke:'var(--ink2)'}),svg('text',{x:now,y:T-8,'text-anchor':'middle'},'Today'));}
+    // The general direction is faint and behind the real numbers
+    for(const part of trend||[])g.append(svg('path',{class:'trend',d:'M'+part.map(p=>X(p[0])+','+Y(p[1])).join('L'),fill:'none',stroke:'var(--other)','stroke-width':4,opacity:.45,'stroke-linejoin':'round','stroke-linecap':'round'}));
     for(const grp of groups.filter(q=>q.c!=='var(--other)')){let dd='',prev=null;for(const p of points.filter(p=>p.line===grp.n)){const t=ms(p.d);dd+=(prev!=null&&(t-prev)/DAY<=breakDays?'L':'M')+X(t)+','+Y(p.y);prev=t;}g.append(svg('path',{d:dd,fill:'none',stroke:grp.c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}));}
     const r=points.length>90||W<600?2.5:4;points.forEach((p,k)=>g.append(svg('circle',{cx:X(xs[k]),cy:Y(p.y),r,fill:groups.find(q=>q.n===p.line).c,stroke:'var(--card)','stroke-width':r>3?2:1})));
-    for(const part of trend||[])g.append(svg('path',{class:'trend',d:'M'+part.map(p=>X(p[0])+','+Y(p[1])).join('L'),fill:'none',stroke:'var(--s1)','stroke-width':3,'stroke-linejoin':'round','stroke-linecap':'round'}));
     if(!proj){const p=points.at(-1);g.append(svg('text',{x:X(ms(p.d))+9,y:Y(p.y)+4,style:'fill:var(--ink);font-weight:600'},p.y));}
     const ring=svg('circle',{r:7,fill:'none',stroke:'var(--ink)','stroke-width':2,visibility:'hidden'}),hair=svg('line',{y1:T,y2:H-B,stroke:'var(--axis)',visibility:'hidden'});g.append(hair,ring);
     let cur=points.length;
@@ -967,9 +968,9 @@ function weightView() {
   return [el('h1', {}, 'Weight'), el('div', { class: 'filters' }, pick('wp', 'Period', PERIODS, wd, v => { wd = +v; })),
     el('div', { class: 'today' },
       el('div', { class: 'card' }, explained('weight', last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
-          trend && 'Each dot is a weigh-in. The line shows the general direction, so one high or low day matters less. It stops where you did not weigh yourself for more than 100 days.',
+          trend && 'The blue line joins your weigh-ins. The faint grey line shows the general direction, so one high or low day matters less. Both stop where you did not weigh yourself for more than 100 days.',
           M.weight.length > 50 && 'The spreadsheet repeated your weight every day. Here you see only the days it changed.'),
-        pts.length ? chart({ points: pts, groups: [{ n: 'w', c: trend ? 'var(--other)' : 'var(--s1)' }], trend, unit: 'kg', breakDays: 100, from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
+        pts.length ? chart({ points: pts, groups: [{ n: 'w', c: 'var(--s1)' }], trend, unit: 'kg', breakDays: 100, from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
         pts.length ? table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, remove(p)]), 'Show all weigh-ins') : null),
       el('form', { class: 'card form', onsubmit: save }, el('h2', { style: 'margin:0' }, 'Add a weigh-in'), el('div', {}, el('label', { for: 'kg' }, 'Weight (kg)'), kg), el('div', {}, el('label', { for: 'wdate' }, 'Day'), dt), el('div', {}, el('button', { class: 'primary' }, 'Save'))))];
 }
