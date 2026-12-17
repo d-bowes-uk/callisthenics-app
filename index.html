@@ -40,7 +40,9 @@ label,.lab{display:block;font-weight:600;margin:0 0 4px}
 .cycle li{overflow-wrap:anywhere;border-top:4px solid var(--line);padding-top:6px;font-size:.78rem;line-height:1.25;color:var(--ink2)}
 .cycle li button{display:block;width:100%;border:0;border-radius:4px;background:none;padding:0 0 4px;font:inherit;color:inherit;text-align:left}.cycle li:has(button:hover){border-color:var(--ink2);color:var(--ink)}.cycle li button:hover{text-decoration:underline}
 .hint{margin:-14px 0 20px}
-.cycle li.done{border-color:var(--s1)}.cycle li.next{border-color:var(--ink);color:var(--ink);font-weight:700}
+.cycle li.done{border-color:var(--s1)}.cycle li.next{border-color:var(--ink)}.cycle li.here{color:var(--ink);font-weight:700}.cycle li.done.here{border-top-width:7px;margin-top:-3px}
+.saved{display:grid;gap:14px}.saved h2{margin:0}.saved dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 24px;align-items:baseline}.saved dt{color:var(--ink2)}.saved dd{margin:0;overflow-wrap:anywhere}.saved dd.big{font-size:1.5rem;font-weight:600;line-height:1.3}.saved .link{margin-left:8px;font-size:1rem}
+.ok{color:var(--s1);font-weight:600}.whole{margin-bottom:20px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;font-size:1rem;padding:12px 16px}
 .today{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:20px;align-items:start}
 .form{display:grid;gap:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .sets{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:6px}.sets label{font-weight:400;font-size:.8rem;color:var(--ink2);margin:0}.sets input:not([type=checkbox]){width:76px;font-size:1.5rem;font-weight:600;text-align:center;padding:8px 4px;appearance:textfield;-moz-appearance:textfield}.sets input::-webkit-inner-spin-button{appearance:none;margin:0}.sets input::placeholder{color:var(--axis);font-weight:400}
@@ -106,7 +108,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='2.0';
+const VERSION='2.1';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -173,12 +175,17 @@ const Core = (() => {
     return { ex, active: ex.filter(x => !x.arch), archived: ex.filter(x => x.arch), cycles: list, weight, old, tags };
   }
 
-  // The first exercise of the latest cycle that has no entry, or the one with the key asked for if it has none either.
-  // When the cycle is complete, the same for a new cycle.
-  function next(m, key) {
+  // The first exercise of the latest cycle that has no entry, or of a new cycle when that one is complete
+  function next(m) {
     if (!m.active.length) return null;
-    const c = m.cycles.at(-1), left = c ? m.active.filter(x => !c.c[x.key]) : [], pick = list => list.find(x => x.key === key) || list[0];
-    return left.length ? { n: c.n, x: pick(left), c } : { n: (c?.n || 0) + 1, x: pick(m.active), c: null };
+    const c = m.cycles.at(-1), left = c && m.active.find(x => !c.c[x.key]);
+    return left ? { n: c.n, x: left, c } : { n: (c?.n || 0) + 1, x: m.active[0], c: null };
+  }
+  // The exercise to show. at asks for one by cycle and key: any of the latest cycle, with or without an entry, or of the new one
+  // once that is complete. Without it, or if it is no longer there, the next exercise.
+  function spot(m, at) {
+    const p = next(m), c = m.cycles.at(-1), x = at && m.active.find(x => x.key === at.key);
+    return !p || !x ? p : c?.n === at.n ? { n: c.n, x, c } : p.n === at.n ? { ...p, x } : p;
   }
 
   // Entries of one exercise, oldest first. Undated ones from the archive tab come before the rest.
@@ -214,7 +221,7 @@ const Core = (() => {
     return { line, n: use.length, first: use[0].d, last: use.at(-1).d };
   }
 
-  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, model, next, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project };
+  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -500,6 +507,7 @@ function back({ id, was, mine }) {
 async function undo() {
   const step = steps.at(-1), typed = $('#kg')?.value, date = $('#wdate')?.value;
   if (!step || busy) return;
+  if (edited()) return leave(() => { render(); undo(); }, () => {});
   busy = true;
   try { await Store.refresh(); } catch (e) { return toast('Not undone. ' + explain(e), null, true); } finally { busy = false; notice(); }
   // Never undo over a change made somewhere else since
@@ -593,24 +601,68 @@ function tagsDialog() {
 }
 
 /* ---------- Today ---------- */
-let picked = null;                     // an exercise chosen out of the usual order
-const choose = key => { picked = key; render(); $('#main form input')?.focus({ preventScroll: true }); };
-let formId = null, kept = true;     // the entry being typed on Today, and whether the browser could keep it
+let here = null;                       // the exercise open on Today, as { n: cycle, key }. Without it, the next one in order
+let editing = null;                    // a saved entry being changed on Today: { id, base, first, vals, save }
+let formId = null, kept = true;        // the new entry being typed on Today, and whether the browser could keep it
+const edited = () => !!editing && JSON.stringify(editing.vals) !== editing.first;
+// Leaves a saved entry that is being changed. If something was changed, asks what to do with it first. after runs once it is saved.
+function leave(go, after = go) {
+  if (!edited()) { editing = null; return go(); }
+  const w = $('#warn'), { name, save } = editing;
+  w.hidden = false;
+  w.replaceChildren(el('p', {}, `You changed ${name} but haven’t saved it.`), el('div', { class: 'actions' }, button('Save changes', async () => { if (await save()) after(); }), button('Discard changes', () => { editing = null; go(); })));
+  w.scrollIntoView({ block: 'center' }); w.querySelector('button').focus({ preventScroll: true });
+}
+const choose = (n, key) => leave(() => { here = { n, key }; show(); });
+// Draws the page from the top and puts the keyboard in the first box, or on the name of the exercise when there are no boxes
+function show() { render(); scrollTo(0, 0); atBox(); }
+const atBox = () => ($('#main form input') || $('.cycle [aria-current] button'))?.focus({ preventScroll: true });
 const worth = d => !!d && (d.sets.length > 0 || !!d.note || d.tags.length > 0);
 const draftText = (x, d) => [d.sets.filter(Boolean).join(', '), d.sets.length && d.variant && (d.variant[0] === NEW ? d.variant[1] : d.variant[0]), ...d.tags, d.note].filter(Boolean).join(' · ');
-// Something was started for an exercise that is not the next one now, for example because another device finished it
+// Something was started for an exercise that is not open now, for example because another device finished it
 function leftovers(id, n, open) {
   return Object.entries(Store.drafts()).filter(([k, d]) => k !== id && worth(d)).map(([k, d]) => {
-    const x = M.ex.find(x => x.key === k.split('|')[2]), name = x?.name || 'an exercise', can = open.includes(x) && k === `e|${n}|${x.key}`;
-    return el('div', { class: 'flag left' }, el('p', {}, `You started ${name} on ${fmt(d.date || d.day)} and did not finish it: ${draftText(x, d)}. ` + (Store.map.get(k) && !Store.map.get(k).del ? 'It already has an entry. You can change that in History.' : can ? '' : 'You can add it in History.')), can ? button('Continue', () => choose(x.key), { 'aria-label': `Continue ${name}` }) : null, button('Discard', () => { Store.setDraft(k, null); render(); }, { 'aria-label': `Discard the unfinished ${name}` }));
+    const x = M.ex.find(x => x.key === k.split('|')[2]), name = x?.name || 'an exercise', at = +k.split('|')[1];
+    const can = at === n ? open.includes(x) : at === n + 1 && !open.length && M.active.includes(x);          // a finished cycle can be open while the next one has begun here
+    return el('div', { class: 'flag left' }, el('p', {}, `You started ${name} on ${fmt(d.date || d.day)} and did not finish it: ${draftText(x, d)}. ` + (Store.map.get(k) && !Store.map.get(k).del ? 'It already has an entry. You can change that in History.' : can ? '' : 'You can add it in History.')), can ? button('Continue', () => choose(at, x.key), { 'aria-label': `Continue ${name}` }) : null, button('Discard', () => { Store.setDraft(k, null); render(); }, { 'aria-label': `Discard the unfinished ${name}` }));
   });
 }
 function todayView() {
-  const p = Core.next(M, picked), first = Core.next(M)?.x;
+  const p = Core.spot(M, here);
   if (!p) return [el('h1', {}, 'Today'), el('div', { class: 'card', style: 'margin-top:16px' }, el('p', { style: 'margin-bottom:14px' }, 'Your cycle has no exercises yet.'), button('Add an exercise', () => go('Exercises'), { class: 'primary' }))];
-  const { n, x, c } = p, id = `e|${n}|${x.key}`, base = Store.map.get(id)?.seen, isDone = x.kind === 'done', back = Store.drafts()[id];
-  const recent = Core.entries(M, x.key).reverse().filter(e => e.s || e.done).slice(0, 4), current = usualVariant(x) || 'Standard';
-  const prev = v => Core.withSets(M, x.key).filter(e => e.v === v).at(-1);
+  const { n, x, c } = p, id = `e|${n}|${x.key}`, e = c?.c[x.key], isDone = x.kind === 'done';
+  if (editing && (editing.id !== id || !e)) editing = null;
+  const open = M.active.filter(a => !c?.c[a.key]), count = M.active.length - open.length, before = M.cycles.at(-1);
+  const recent = Core.entries(M, x.key).reverse().filter(r => (r.s || r.done) && r.cyc !== n).slice(0, 4);
+  const main = e && !editing ? savedCard(p, id, e, open) : entryForm(p, id, e, recent);
+  return [
+    el('div', {}, el('h1', {}, x.name), el('p', { class: 'soft' }, count ? `${count} of ${M.active.length} done since ${fmt(c.d)}.` : 'First exercise of a new cycle.', !c && before ? [' ', button('Back to the last cycle', () => choose(before.n, x.key), { class: 'link' })] : null)),
+    el('ol', { class: 'cycle', 'aria-label': 'This cycle' }, M.active.map(a => { const r = c?.c[a.key], now = a === x; return el('li', { class: [r ? 'done' : now && 'next', now && 'here'].filter(Boolean).join(' '), 'aria-current': now ? 'step' : null }, button((r ? r.skip ? '– ' : '✓ ' : '') + a.name, () => { if (!now) choose(n, a.key); }, { title: r ? `Look at ${a.name}` : `Do ${a.name} now` })); })),
+    M.active.length > 1 ? el('p', { class: 'small soft hint' }, 'Click any name to open it. ✓ means saved.') : null,
+    el('div', { id: 'warn', class: 'flag whole', role: 'alert', hidden: true }),
+    open.length ? null : el('div', { class: 'flag whole' }, el('p', {}, el('b', {}, 'Cycle complete. '), 'You can still look at any exercise above.'), button('Start the next cycle', () => choose(n + 1, M.active[0].key), { class: 'primary' })),
+    ...leftovers(e ? null : id, n, open),
+    el('div', { class: 'today' }, main,
+      el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, recent.map(r => el('li', {}, el('b', {}, isDone ? 'Done' : setsText(x, r)), el('div', { class: 'small soft' }, [when(r), r.v !== 'Standard' && r.v, extra(r)].filter(Boolean).join(' · '))))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
+}
+// A saved entry as plain text, so that looking at it cannot change it
+function savedCard({ n, x }, id, e, open) {
+  const row = (name, text, big) => text ? [el('dt', {}, name), el('dd', { class: big && 'big' }, text)] : [], next = open[0];
+  return el('div', { class: 'card saved' },
+    el('h2', {}, e.skip ? '– Skipped, ' : el('span', { class: 'ok' }, '✓ Saved, '), when(e)),
+    e.skip ? el('p', { class: 'soft' }, 'You skipped this one in this cycle.') : null,
+    e.alt ? el('p', { class: 'flag' }, '⚠ Two devices saved different versions of this.') : null,
+    el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n)),
+    el('div', { class: 'actions' },
+      e.alt ? button('Choose a version', () => edit(M.cycles.at(-1), x)) : button(e.skip ? 'Log it after all' : 'Edit', () => { editing = { id }; render(); atBox(); }),
+      next ? button('Next: ' + next.name, () => choose(n, next.key), { class: 'link' }) : null));
+}
+// The boxes, for a new entry or for changing e. A new one is kept on this device as it is typed, a change is not.
+function entryForm({ n, x }, id, e, recent) {
+  const isDone = x.kind === 'done', at = { n, key: x.key }, fix = e && !e.skip;
+  if (e && !edited()) editing = { id, name: x.name, base: Store.map.get(id)?.seen, vals: { sets: (e.s || []).map(String), variant: e.v ? [e.v, '', false] : null, tags: e.g || [], note: e.n || '', routine: fix ? e.r || '' : null, date: fix ? e.d : null } };
+  const base = e ? editing.base : Store.map.get(id)?.seen, back = e ? editing.vals : Store.drafts()[id], current = fix && e.v || usualVariant(x) || 'Standard';
+  const prev = v => Core.withSets(M, x.key).filter(r => r.v === v && r.cyc !== n).at(-1);
   const hint = 'The faint numbers are from last time. Press Enter to move to the next set.', info = el('p', { class: 'small soft', role: 'status' });
   const live = () => {
     const s = sets.read(), v = variant.value(), u = Core.isSecs(x, v) ? ' secs' : '', same = prev(v);
@@ -618,52 +670,58 @@ function todayView() {
     const diff = same && Math.max(...s) - Math.max(...same.s);
     info.textContent = `${s.length} set${s.length > 1 ? 's' : ''}, ${sum(s)}${u} in total, best set ${Math.max(...s)}${u}` + (same ? `: ${diff > 0 ? diff + ' more than' : diff < 0 ? -diff + ' fewer than' : 'same as'} last time` : '');
   };
-  const sets = setBoxes('set', live), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, true);
+  const sets = setBoxes('set', live), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
   let chosen = back?.date || null, started = back?.day || null, mine = !!back;       // the day picked, and the day typing began
   const date = el('input', { id: 'date', type: 'date', required: true, value: chosen || started || today(), max: today(), onchange: () => { chosen = date.value || null; } });
-  const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(e => e.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 3, placeholder: 'Anything you want to remember' }, back?.note || '');
-  const usual = JSON.stringify([variant.get(), recent.find(e => e.r)?.r || '']);
+  const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(r => r.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 3, placeholder: 'Anything you want to remember' }, back?.note || '');
+  const usual = JSON.stringify([variant.get(), recent.find(r => r.r)?.r || '']);
   if (back?.variant) variant.set(back.variant);
   sets.last(prev(variant.value())?.s); if (back?.sets?.some(Boolean)) sets.fill(back.sets.length, back.sets); live();
   const status = el('p', { class: 'small soft' }), say = () => { status.textContent = kept ? 'Kept on this device as you type.' : 'This browser can’t keep unfinished entries. Finish this one before you close the app.'; };
+  const typed = () => { const raw = isDone ? [] : sets.raw(); return { sets: raw.some(Boolean) ? raw : [], variant: variant.get(), tags: [...chips.tags], note: note.value, routine: routine.value, date: chosen }; };
   const keep = () => {
     if (!form.isConnected) return;
-    const raw = isDone ? [] : sets.raw(), d = { sets: raw.some(Boolean) ? raw : [], variant: variant.get(), tags: [...chips.tags], note: note.value, routine: routine.value, date: chosen };
+    const d = typed();
+    if (e) { editing.vals = d; return; }
     const same = !worth(d) && !chosen && JSON.stringify([d.variant, d.routine]) === usual;
     if (same && !mine) return;          // nothing typed here, so leave what a second window may have kept
     started = same ? null : started || today(); mine = !same;
     kept = Store.setDraft(id, same ? null : { ...d, day: started }) || same; say();
   };
-  formId = id; say();
 
+  // Afterwards the same exercise stays open and shows what was saved
   const put = async (fields, verb) => {
-    if (busy) return;
-    const was = Store.drafts()[id];
-    const following = open.find(a => a !== x);
-    await commit([{ id, d: chosen || started || today(), g: [...chips.tags], n: note.value.trim(), ...fields, base }, ...(fields.v ? unhide(x, fields.v) : [])], `${x.name} ${verb}. ` + (following ? `Next: ${following.name}.` : `Cycle complete. The next one starts with ${M.active[0].name}.`), { saved: () => { Store.setDraft(id, null); picked = null; }, undone: () => { if (!worth(Store.drafts()[id])) Store.setDraft(id, was); picked = x.key; } });
+    if (busy) return false;
+    const was = Store.drafts()[id], d = chosen || started || today(), whole = !e && M.active.every(a => a === x || M.cycles.at(-1)?.n === n && M.cycles.at(-1).c[a.key]);
+    const rec = { ...e, d, g: [...chips.tags], n: note.value.trim(), ...fields, id, base }; if (e && d !== e.d) rec.around = null;
+    const ok = await commit([fields.del ? { id, del: 1, base } : rec, ...(fields.v && fields.v !== e?.v ? unhide(x, fields.v) : [])], `${x.name} ${verb}.` + (whole ? ' Cycle complete.' : ''), {
+      saved: () => { if (!e) Store.setDraft(id, null); editing = null; here = at; },
+      undone: () => { if (!e && !worth(Store.drafts()[id])) Store.setDraft(id, was); editing = null; here = at; } });
+    if (ok) { scrollTo(0, 0); $('.cycle [aria-current] button')?.focus({ preventScroll: true }); }
+    return ok;
   };
-  const save = ev => {
-    ev.preventDefault();
-    if (isDone) return put({ done: 1, r: routine.value.trim() }, 'saved');
-    if (!variant.value()) return variant.focus();
-    const s = sets.read(); if (!s.length) { info.textContent = 'Enter at least one set first.'; return sets.focus(); }
-    put({ s, v: variant.value() }, 'saved');
+  const save = () => {
+    if (!form.reportValidity()) return false;
+    const verb = fix ? 'changed' : 'saved', was = e ? { skip: null } : {};
+    if (isDone) return put({ ...was, done: 1, r: routine.value.trim() }, verb);
+    const s = sets.read(); if (!s.length && fix && !e.s) return put({}, verb);          // an old entry with words only
+    if (!variant.value()) { variant.focus(); return false; }
+    if (!s.length) { info.textContent = fix ? 'Enter at least one set, or delete the entry.' : 'Enter at least one set first.'; sets.focus(); return false; }
+    return put({ ...was, s, v: variant.value() }, verb);
   };
-  const form = el('form', { class: 'card form', onsubmit: save, oninput: keep, onchange: keep, onclick: keep });
-  const open = M.active.filter(a => !c?.c[a.key]), last = open.length === 1, old = back && date.value !== today();
-  const count = c ? M.active.filter(a => c.c[a.key]).length : 0;
-  return [
-    el('div', {}, el('h1', {}, x.name), el('p', { class: 'soft' }, (x !== first ? 'Out of your usual order. ' : count ? 'Next in your cycle. ' : '') + (count ? `${count} of ${M.active.length} done since ${fmt(c.d)}.` : 'First exercise of a new cycle.'), x !== first ? [' ', button('Back to ' + first.name, () => choose(null), { class: 'link' })] : null)),
-    el('ol', { class: 'cycle', 'aria-label': 'This cycle' }, M.active.map(a => { const e = c?.c[a.key]; return el('li', { class: e ? 'done' : a === x ? 'next' : '', 'aria-current': a === x ? 'step' : null }, e ? (e.skip ? '– ' : '✓ ') + a.name : a === x ? a.name : button(a.name, () => choose(a.key), { title: `Do ${a.name} now` })); })),
-    open.length > 1 ? el('p', { class: 'small soft hint' }, 'Want a different one? Click its name above.') : null,
-    ...leftovers(id, n, open),
-    el('div', { class: 'today' },
-      (form.append(...[
-        isDone ? el('div', {}, el('label', { for: 'routine' }, 'Routine'), routine, el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The same as last time. Change it only if you did something different.')) : el('fieldset', {}, el('legend', {}, Core.isSecs(x, current) ? 'Sets, in seconds' : 'Sets'), sets.row, info),
-        el('div', { class: 'two' }, isDone ? null : variant.node, el('div', {}, el('label', { for: 'date' }, 'Day'), date, old ? el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The day you started this. Change it if it’s wrong.') : null)),
-        chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
-        el('div', { class: 'actions' }, el('button', { class: 'primary' }, isDone ? 'Mark as done' : last ? 'Done, finish this cycle' : 'Done, next exercise'), button('Skip this time', () => put({ skip: 1 }, 'skipped'))), status].filter(Boolean)), form),
-      el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, recent.map(e => el('li', {}, el('b', {}, isDone ? 'Done' : setsText(x, e)), el('div', { class: 'small soft' }, [when(e), e.v !== 'Standard' && e.v, extra(e)].filter(Boolean).join(' · '))))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
+  const form = el('form', { class: 'card form', onsubmit: ev => { ev.preventDefault(); save(); }, oninput: keep, onchange: keep, onclick: keep });
+  if (e) { editing.save = save; if (!editing.first) { editing.vals = typed(); editing.first = JSON.stringify(editing.vals); } } else { formId = id; say(); }
+  const about = e ? e.around && fix && 'Estimated from the start of the cycle. Change it if you remember the real day.' : back && date.value !== today() && 'The day you started this. Change it if it’s wrong.';
+  form.append(...[
+    fix ? el('h2', { style: 'margin:0' }, 'Edit this entry') : null,
+    isDone ? el('div', {}, el('label', { for: 'routine' }, 'Routine'), routine, fix ? null : el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The same as last time. Change it only if you did something different.')) : el('fieldset', {}, el('legend', {}, Core.isSecs(x, current) ? 'Sets, in seconds' : 'Sets'), sets.row, info),
+    el('div', { class: 'two' }, isDone ? null : variant.node, el('div', {}, el('label', { for: 'date' }, 'Day'), date, about ? el('p', { class: 'small soft', style: 'margin-top:4px' }, about) : null)),
+    chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
+    el('div', { class: 'actions' }, el('button', { class: 'primary' }, fix ? 'Save changes' : 'Save'),
+      e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')),
+      fix ? button('Delete', () => put({ del: 1 }, 'deleted'), { class: 'danger', style: 'margin-left:auto' }) : null),
+    e ? null : status].filter(Boolean));
+  return form;
 }
 const when = e => !e.d || e.est ? 'No date' : (e.around ? 'around ' : '') + fmt(e.d);
 
@@ -864,7 +922,7 @@ async function settings() {
     const rename = async () => { const n = name.value.trim(); if (!n || n === Store.prefs.device) { name.value = Store.prefs.device; return; } const was = Store.prefs.device; Store.setPref('device', n); if (!await write([])) { Store.setPref('device', was); name.value = was; } };
     parts.push(el('div', {}, el('label', { for: 'dname' }, 'Name of this device'), name),
       el('div', {}, el('span', { class: 'lab' }, 'Your data'), el('p', { class: 'small soft', style: 'margin-bottom:8px' }, `Folder: ${Store.folder}. This device saves to ${Store.ownName()}.`),
-        el('div', { class: 'actions' }, button('Back up now', async e => { e.target.disabled = true; try { await Store.backup(); await last(); status.textContent = 'Backup saved. ' + status.textContent; } catch (err) { status.textContent = 'No backup made. ' + explain(err); } e.target.disabled = false; }), button('Use a different folder', () => { d.close(); connectView(); })), status));
+        el('div', { class: 'actions' }, button('Back up now', async e => { e.target.disabled = true; try { await Store.backup(); await last(); status.textContent = 'Backup saved. ' + status.textContent; } catch (err) { status.textContent = 'No backup made. ' + explain(err); } e.target.disabled = false; }), button('Use a different folder', () => { d.close(); leave(() => connectView()); })), status));
     name.addEventListener('change', rename); last();
   }
   d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions' }, button('Done', () => d.close(), { class: 'primary' }))));
@@ -909,20 +967,21 @@ function notice() {
   const repair = name => button('Put it back', async () => { try { const from = await Store.repair(name); sync(); render(); notice(); toast(`Put back from ${/^\d/.test(from) ? `the backup of ${fmt(from)}. Check that your latest entries are there.` : 'this window’s copy. Nothing is lost.'}`, null, true); } catch (e) { toast(explain(e), null, true); } });
   if (Store.problem === 'damaged') for (const f of Store.damaged) lines.push([`${f.name} can’t be used: ${f.why}. Saving is off to protect your data.` + (Store.canRepair(f.name) || f.newer ? '' : ' Open the app on the device that made this file, and repair it there.'), Store.canRepair(f.name) && !f.newer && repair(f.name), again]);
   if (Store.problem === 'no-history') lines.push([`The file with your spreadsheet history (${Store.HISTORY}) is not in this folder. It may still be on its way. Saving is off until it arrives.`, again]);
-  if (Store.problem === 'own-missing') lines.push([`This device’s file (${Store.ownName()}) is missing from the folder. Saving is off to protect your data.`, repair(Store.ownName()), button('Choose the folder again', () => connectView())]);
+  if (Store.problem === 'own-missing') lines.push([`This device’s file (${Store.ownName()}) is missing from the folder. Saving is off to protect your data.`, repair(Store.ownName()), button('Choose the folder again', () => leave(() => connectView()))]);
   n.className = 'notice'; n.hidden = !lines.length || !Store.open; n.replaceChildren(...lines.map(([t, ...b]) => el('div', {}, el('p', {}, '⚠ ' + t), b)));
 }
 
 /* ---------- Start ---------- */
 const VIEWS = { Today: todayView, Progress: progressView, History: historyView, Weight: weightView, Exercises: exercisesView };
-const go = v => { view = v; render(); scrollTo(0, 0); };
+const go = v => leave(() => { view = v; render(); scrollTo(0, 0); });
 function render() {
+  if (shownDay !== today() && !formId && !editing) here = null;        // a new day starts on the next exercise
   formId = null; shownDay = today();
   $('#nav').replaceChildren(...Object.keys(VIEWS).map(v => button(v, () => go(v), { 'aria-current': v === view ? 'page' : null })));
   $('#main').replaceChildren(...VIEWS[view]().filter(Boolean)); undoButton();
 }
 function start() {
-  sync(); render(); notice();
+  here = editing = null; sync(); render(); notice();
   Store.weekly().catch(e => toast('The weekly backup could not be made. ' + explain(e), null, true));
 }
 // Picks up changes from other devices when you come back to the window
@@ -932,9 +991,9 @@ async function look(always) {
   if (changed) sync();
   notice();
   if ($('#dlg').open || busy) return;
-  const p = Core.next(M, picked);
-  if (formId && formId !== `e|${p?.n}|${p?.x.key}` && worth(Store.drafts()[formId]) || $('#kg')?.value) return;          // keep what is being typed on screen
-  if (changed || always || shownDay !== today()) render();
+  const p = Core.spot(M, here), old = formId && (formId !== `e|${p?.n}|${p?.x.key}` || !!p.c?.c[p.x.key]);       // the boxes on screen are for an exercise that has moved on
+  if (edited() || old && worth(Store.drafts()[formId]) || $('#kg')?.value) return;          // keep what is being typed on screen
+  if (changed || always || old || shownDay !== today()) render();
 }
 addEventListener('focus', () => look());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
@@ -942,7 +1001,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) look
 let dirty = false;
 for (const type of ['input', 'click']) $('#dlg').addEventListener(type, e => { if (e.target.closest(type === 'input' ? 'form' : 'form .chips button, form .setbtn')) dirty = true; });
 $('#dlg').addEventListener('close', () => { dirty = false; });
-addEventListener('beforeunload', e => { if (busy || dirty || $('#kg')?.value || !kept && formId && worth(Store.drafts()[formId])) e.preventDefault(); });
+addEventListener('beforeunload', e => { if (busy || dirty || edited() || $('#kg')?.value || !kept && formId && worth(Store.drafts()[formId])) e.preventDefault(); });
 $('#gear').onclick = settings;
 $('#undo').onclick = e => { if (e.detail < 2) undo(); };         // a double-click undoes one change, not two
 applyLook();
