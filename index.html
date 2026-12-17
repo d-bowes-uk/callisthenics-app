@@ -36,11 +36,16 @@ button.primary{background:var(--btn);border-color:var(--btn);color:#fff;font-wei
 :focus-visible{outline:3px solid var(--s1);outline-offset:2px}
 select,input:not([type=checkbox],[type=radio]),textarea{border:1px solid var(--axis);background:var(--card);border-radius:8px;padding:8px 10px;width:100%}
 label,.lab{display:block;font-weight:600;margin:0 0 4px}
-.cycle{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;margin:16px 0 24px;padding:0;list-style:none}
-.cycle li{overflow-wrap:anywhere;border-top:4px solid var(--line);padding-top:6px;font-size:.78rem;line-height:1.25;color:var(--ink2)}
-.cycle li button{display:block;width:100%;border:0;border-radius:4px;background:none;padding:0 0 4px;font:inherit;color:inherit;text-align:left}.cycle li:has(button:hover){border-color:var(--ink2);color:var(--ink)}.cycle li button:hover{text-decoration:underline}
-.hint{margin:-14px 0 20px}
-.cycle li.done{border-color:var(--s1)}.cycle li.next{border-color:var(--ink)}.cycle li.here{color:var(--ink);font-weight:700}.cycle li.done.here{border-top-width:7px;margin-top:-3px}
+.strip{container-type:inline-size;margin:16px 0 24px}
+.cycle{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:6px;margin:0;padding:0;list-style:none}
+.cycle button{width:100%;height:100%;background:none;padding:5px 3px 5px 5px;font-size:.78rem;line-height:1.25;text-align:left;overflow-wrap:anywhere}.cycle button:hover{border-color:var(--ink)}
+.cycle span{display:inline-block;max-width:100%}.cycle i{font-style:normal;font-weight:700;color:var(--s1)}
+.wide .cycle button{font-size:.75rem}.wide .cycle i{margin-right:-2px}        /* OpenDyslexic has wide letters */
+.cycle .done button{background:var(--wash);border-color:var(--wash)}.cycle .done button:hover{border-color:var(--s1)}.cycle .skip button{border-style:dashed;color:var(--ink2)}
+.cycle .here button{background:var(--ink);border:1px solid var(--ink);color:var(--page);font-weight:600}.cycle .here i{color:inherit}
+@container(max-width:60em){.cycle{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@container(36em<width<=66em){.wide .cycle{grid-template-columns:repeat(6,minmax(0,1fr))}}
+@container(max-width:36em){.cycle{grid-template-columns:repeat(3,minmax(0,1fr))}}
 .saved{display:grid;gap:14px}.saved h2{margin:0}.saved dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 24px;align-items:baseline}.saved dt{color:var(--ink2)}.saved dd{margin:0;overflow-wrap:anywhere}.saved dd.big{font-size:1.5rem;font-weight:600;line-height:1.3}.saved .link{margin-left:8px;font-size:1rem}
 .ok{color:var(--s1);font-weight:600}.whole{margin-bottom:20px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;font-size:1rem;padding:12px 16px}
 .today{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:20px;align-items:start}
@@ -79,12 +84,10 @@ dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);co
 @media(prefers-reduced-motion:reduce){.drain{display:none}}
 details{margin-top:14px}summary{cursor:pointer;color:var(--ink2)}details .scroll{max-height:300px;margin-top:8px}
 [hidden]{display:none!important}
-@media(max-width:1100px){.cycle{grid-template-columns:repeat(6,minmax(0,1fr))}}
 @media(max-width:800px){.bar,main{padding-left:16px;padding-right:16px}.today,.cols,.two{grid-template-columns:minmax(0,1fr)}.bar{gap:0 20px}nav button{padding:8px 8px 6px}}
-@media(max-width:500px){.cycle{grid-template-columns:repeat(4,minmax(0,1fr))}}
 /* OpenDyslexic has wide letters */
-.wide .cycle{grid-template-columns:repeat(6,minmax(0,1fr))}.wide .cols .btns{flex-basis:100%;justify-content:flex-start}
-@media(max-width:500px){.wide .cycle{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.wide .cols .btns{flex-basis:100%;justify-content:flex-start}
+
 
 button:disabled{opacity:.5;cursor:default}
 .narrow{max-width:560px;margin:32px auto 0}
@@ -108,7 +111,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='2.1';
+const VERSION='2.2';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -627,6 +630,8 @@ function leftovers(id, n, open) {
     return el('div', { class: 'flag left' }, el('p', {}, `You started ${name} on ${fmt(d.date || d.day)} and did not finish it: ${draftText(x, d)}. ` + (Store.map.get(k) && !Store.map.get(k).del ? 'It already has an entry. You can change that in History.' : can ? '' : 'You can add it in History.')), can ? button('Continue', () => choose(at, x.key), { 'aria-label': `Continue ${name}` }) : null, button('Discard', () => { Store.setDraft(k, null); render(); }, { 'aria-label': `Discard the unfinished ${name}` }));
   });
 }
+// A name that breaks between words only, so that Push-ups stays in one piece unless it is too long for the box
+const whole = name => name.split(' ').flatMap((w, k) => [k ? ' ' : null, el('span', {}, w)]);
 function todayView() {
   const p = Core.spot(M, here);
   if (!p) return [el('h1', {}, 'Today'), el('div', { class: 'card', style: 'margin-top:16px' }, el('p', { style: 'margin-bottom:14px' }, 'Your cycle has no exercises yet.'), button('Add an exercise', () => go('Exercises'), { class: 'primary' }))];
@@ -637,8 +642,7 @@ function todayView() {
   const main = e && !editing ? savedCard(p, id, e, open) : entryForm(p, id, e, recent);
   return [
     el('div', {}, el('h1', {}, x.name), el('p', { class: 'soft' }, count ? `${count} of ${M.active.length} done since ${fmt(c.d)}.` : 'First exercise of a new cycle.', !c && before ? [' ', button('Back to the last cycle', () => choose(before.n, x.key), { class: 'link' })] : null)),
-    el('ol', { class: 'cycle', 'aria-label': 'This cycle' }, M.active.map(a => { const r = c?.c[a.key], now = a === x; return el('li', { class: [r ? 'done' : now && 'next', now && 'here'].filter(Boolean).join(' '), 'aria-current': now ? 'step' : null }, button((r ? r.skip ? '– ' : '✓ ' : '') + a.name, () => { if (!now) choose(n, a.key); }, { title: r ? `Look at ${a.name}` : `Do ${a.name} now` })); })),
-    M.active.length > 1 ? el('p', { class: 'small soft hint' }, 'Click any name to open it. ✓ means saved.') : null,
+    el('div', { class: 'strip' }, el('ol', { class: 'cycle', 'aria-label': 'This cycle' }, M.active.map(a => { const r = c?.c[a.key], now = a === x; return el('li', { class: [r && (r.skip ? 'skip' : 'done'), now && 'here'].filter(Boolean).join(' '), 'aria-current': now ? 'step' : null }, button([r && el('i', {}, r.skip ? '– ' : '✓ '), ...whole(a.name)], () => { if (!now) choose(n, a.key); }, { title: r ? `${r.skip ? 'Skipped' : 'Saved'}. Look at ${a.name}` : `Do ${a.name} now` })); }))),
     el('div', { id: 'warn', class: 'flag whole', role: 'alert', hidden: true }),
     open.length ? null : el('div', { class: 'flag whole' }, el('p', {}, el('b', {}, 'Cycle complete. '), 'You can still look at any exercise above.'), button('Start the next cycle', () => choose(n + 1, M.active[0].key), { class: 'primary' })),
     ...leftovers(e ? null : id, n, open),
