@@ -123,7 +123,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='2.4';
+const VERSION='2.5';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -661,9 +661,14 @@ function todayView() {
     el('div', { class: 'today' }, main,
       el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, recent.map(r => el('li', {}, el('b', {}, isDone ? 'Done' : setsText(x, r)), el('div', { class: 'small soft' }, [when(r), r.v !== 'Standard' && r.v, extra(r)].filter(Boolean).join(' · '))))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
 }
+// Deletes a saved entry. Undo brings it back, so there is no question first
+async function erase({ n, x }, id, base) {
+  const stay = () => { editing = null; here = { n, key: x.key }; };
+  if (await commit([{ id, del: 1, base }], `${x.name} deleted.`, { saved: stay, undone: stay })) { scrollTo(0, 0); $('.cycle [aria-current] button')?.focus({ preventScroll: true }); }
+}
 // A saved entry as plain text, so that looking at it cannot change it
 function savedCard({ n, x }, id, e, open) {
-  const row = (name, text, big) => text ? [el('dt', {}, name), el('dd', { class: big && 'big' }, text)] : [], next = open[0];
+  const row = (name, text, big) => text ? [el('dt', {}, name), el('dd', { class: big && 'big' }, text)] : [], next = open[0], base = Store.map.get(id)?.seen;
   return el('div', { class: 'card saved' },
     el('h2', {}, e.skip ? '– Skipped, ' : el('span', { class: 'ok' }, '✓ Saved, '), when(e)),
     e.skip ? el('p', { class: 'soft' }, 'You skipped this one in this cycle.') : null,
@@ -671,6 +676,7 @@ function savedCard({ n, x }, id, e, open) {
     el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n)),
     el('div', { class: 'actions' },
       e.alt ? button('Choose a version', () => edit(M.cycles.at(-1), x)) : button(e.skip ? 'Log it after all' : 'Edit', () => { editing = { id }; render(); atBox(); }),
+      e.alt || e.skip ? null : button('Delete', () => erase({ n, x }, id, base), { class: 'danger' }),
       next ? button('Next: ' + next.name, () => choose(n, next.key), { class: 'link' }) : null));
 }
 // The boxes, for a new entry or for changing e. A new one is kept on this device as it is typed, a change is not.
@@ -710,7 +716,7 @@ function entryForm({ n, x }, id, e, recent) {
     if (busy) return false;
     const was = Store.drafts()[id], d = chosen || started || today(), whole = !e && M.active.every(a => a === x || M.cycles.at(-1)?.n === n && M.cycles.at(-1).c[a.key]);
     const rec = { ...e, d, g: [...chips.tags], n: note.value.trim(), ...fields, id, base }; if (e && d !== e.d) rec.around = null;
-    const ok = await commit([fields.del ? { id, del: 1, base } : rec, ...(fields.v && fields.v !== e?.v ? unhide(x, fields.v) : [])], `${x.name} ${verb}.` + (whole ? ' Cycle complete.' : ''), {
+    const ok = await commit([rec, ...(fields.v && fields.v !== e?.v ? unhide(x, fields.v) : [])], `${x.name} ${verb}.` + (whole ? ' Cycle complete.' : ''), {
       saved: () => { if (!e) Store.setDraft(id, null); editing = null; here = at; },
       undone: () => { if (!e && !worth(Store.drafts()[id])) Store.setDraft(id, was); editing = null; here = at; } });
     if (ok) { scrollTo(0, 0); $('.cycle [aria-current] button')?.focus({ preventScroll: true }); }
@@ -735,7 +741,7 @@ function entryForm({ n, x }, id, e, recent) {
     chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
     el('div', { class: 'actions' }, el('button', { class: 'primary' }, fix ? 'Save changes' : 'Save'),
       e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')),
-      fix ? button('Delete', () => put({ del: 1 }, 'deleted'), { class: 'danger', style: 'margin-left:auto' }) : null),
+      fix ? button('Delete', () => erase({ n, x }, id, base), { class: 'danger', style: 'margin-left:auto' }) : null),
     e ? null : status].filter(Boolean));
   return form;
 }
