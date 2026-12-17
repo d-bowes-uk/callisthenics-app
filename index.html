@@ -95,6 +95,13 @@ dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);co
 .count{font-variant-numeric:tabular-nums}.drain{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--s1);transform-origin:left}
 @media(prefers-reduced-motion:reduce){.drain{display:none}}
 .entries{max-height:55vh}.entries td{padding-block:5px;vertical-align:middle}.entries td:last-child{position:sticky;right:0;background:var(--card);text-align:right}.entries td button{padding:4px 12px}        /* Edit stays in view on a phone */
+/* Progress: one small chart for each exercise, and the calendar */
+.over{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.mini{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;text-align:left;padding:12px 14px 10px;border:1px solid var(--line);border-radius:12px;background:var(--card);min-width:0}button.mini:hover{border-color:var(--s1)}
+.mini .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.mini .top b{font-weight:600}.mini .top span{font-size:1.3rem;font-weight:600;line-height:1.2;white-space:nowrap}.mini small{display:block;color:var(--ink2);font-size:.8125rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mini svg{display:block;width:100%;height:64px;margin-top:8px}
+@media(max-width:1000px){.over{grid-template-columns:repeat(3,minmax(0,1fr))}}@media(max-width:760px){.over{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.mini{padding:10px}}
+.backl{display:inline-block;margin-bottom:6px}
+.cal{position:relative}.cal svg{display:block;width:100%}.cal text{fill:var(--ink2);font-size:.75rem}.cal rect:hover{stroke:var(--ink);stroke-width:1.5}
+.scale{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;font-size:.8125rem;color:var(--ink2);margin-top:10px}.scale i{display:inline-block;width:13px;height:13px;border-radius:3px;margin-right:5px;vertical-align:-2px}
 /* History may be wider than the rest of the page, up to the window */
 .broad{width:max-content;min-width:100%;max-width:calc(100vw - 64px);position:relative;left:50%;transform:translateX(-50%);max-height:max(70vh,100vh - 250px)}
 .head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.q{flex:none;width:30px;height:30px;padding:0;border-radius:50%;font-weight:600;line-height:1;color:var(--ink2)}
@@ -129,7 +136,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='3.0';
+const VERSION='3.1';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -242,7 +249,27 @@ const Core = (() => {
     return { line, n: use.length, first: use[0].d, last: use.at(-1).d };
   }
 
-  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project };
+  // Sessions in each week (key: the Monday, in ms) and in each year. A week counts for the year that has most of its days. Skipped exercises and undated cycles do not count.
+  const monday = t => t - ((t / DAY + 3) % 7) * DAY, weekYear = w => new Date(w + 3 * DAY).getUTCFullYear();
+  function sessions(m) {
+    const weeks = {}, years = {};
+    for (const c of m.cycles) if (!c.e) for (const e of Object.values(c.c)) if (e.d && !e.skip) { const w = monday(ms(e.d)), y = weekYear(w); weeks[w] = (weeks[w] || 0) + 1; years[y] = (years[y] || 0) + 1; }
+    return { weeks, years };
+  }
+  // The general direction of the points ({ d, y }, in order of date): a straight line fitted around each moment, in which near points
+  // count most. Comes back as lines of [time, value], with a break where there are no points for long.
+  function smooth(ps, { width = 45, gap = 100, step = 7 } = {}) {
+    const ts = ps.map(p => ms(p.d)), parts = [];
+    const at = t => { let a = 0, b = 0, c = 0, d = 0, e = 0; ps.forEach((p, k) => { const u = (ts[k] - t) / DAY / width, w = Math.exp(-u * u / 2); a += w; b += w * u; c += w * u * u; d += w * p.y; e += w * u * p.y; }); const D = a * c - b * b; return D > 1e-3 * a * a ? (c * d - b * e) / D : d / a; };
+    for (let k = 0, from = 0; k < ts.length; k++) if (k === ts.length - 1 || ts[k + 1] - ts[k] > gap * DAY) {
+      const a = ts[from], b = ts[k], n = Math.ceil((b - a) / DAY / step), part = [];
+      if (n) { for (let i = 0; i <= n; i++) { const t = a + (b - a) * i / n; part.push([t, at(t)]); } parts.push(part); }
+      from = k + 1;
+    }
+    return parts;
+  }
+
+  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -410,11 +437,11 @@ const Store = (() => {
 
 /* ---------- Charts ---------- */
 function nice(lo,hi,n=5){const raw=(hi-lo)/n||1,p=10**Math.floor(Math.log10(raw)),st=[1,2,5,10].map(x=>x*p).find(x=>x>=raw),a=Math.floor(lo/st)*st,b=Math.max(a+st,Math.ceil(hi/st)*st),t=[];for(let v=a;v<=b+st/2;v+=st)t.push(+v.toFixed(6));return t;}
-function chart({points,groups,proj,zero,unit,breakDays=45,from,label,tip}){
+function chart({points,groups,proj,trend,zero,unit,breakDays=45,from,label,tip}){
   const box=el('div',{class:'plot'}),tipBox=el('div',{class:'tip',hidden:true}),xs=points.map(p=>ms(p.d));
   const draw=()=>{
     const W=Math.max(300,box.clientWidth),H=W<600?280:380,L=40,R=proj?74:46,T=26,B=28;
-    const x0=from??xs[0],x1=Math.max(...xs,proj?proj.line.at(-1)[0]:0)+DAY,ys=points.map(p=>p.y).concat(proj?proj.line.flatMap(p=>[p[2],p[3]]):[]);
+    const x0=from??xs[0],x1=Math.max(...xs,proj?proj.line.at(-1)[0]:0)+DAY,ys=points.map(p=>p.y).concat(proj?proj.line.flatMap(p=>[p[2],p[3]]):[]).concat((trend||[]).flat().map(p=>p[1]));
     const ticks=nice(zero?0:Math.min(...ys),Math.max(...ys)),X=t=>L+(t-x0)/(x1-x0||1)*(W-L-R),Y=v=>H-B-(v-ticks[0])/(ticks.at(-1)-ticks[0])*(H-T-B);
     const g=svg('svg',{viewBox:`0 0 ${W} ${H}`,height:H,role:'img','aria-label':label,tabindex:0});
     ticks.forEach((t,k)=>g.append(svg('line',{x1:L,x2:W-R,y1:Y(t),y2:Y(t),stroke:k?'var(--line)':'var(--axis)'}),svg('text',{x:L-8,y:Y(t)+4,'text-anchor':'end'},t)));
@@ -427,6 +454,7 @@ function chart({points,groups,proj,zero,unit,breakDays=45,from,label,tip}){
        svg('text',{x:X(e[0])+8,y:Y(e[1])+4,style:'fill:var(--ink);font-weight:600'},`about ${Math.round(e[1])}`),svg('line',{x1:now,x2:now,y1:T,y2:H-B,stroke:'var(--ink2)'}),svg('text',{x:now,y:T-8,'text-anchor':'middle'},'Today'));}
     for(const grp of groups.filter(q=>q.c!=='var(--other)')){let dd='',prev=null;for(const p of points.filter(p=>p.line===grp.n)){const t=ms(p.d);dd+=(prev!=null&&(t-prev)/DAY<=breakDays?'L':'M')+X(t)+','+Y(p.y);prev=t;}g.append(svg('path',{d:dd,fill:'none',stroke:grp.c,'stroke-width':2,'stroke-linejoin':'round','stroke-linecap':'round'}));}
     const r=points.length>90||W<600?2.5:4;points.forEach((p,k)=>g.append(svg('circle',{cx:X(xs[k]),cy:Y(p.y),r,fill:groups.find(q=>q.n===p.line).c,stroke:'var(--card)','stroke-width':r>3?2:1})));
+    for(const part of trend||[])g.append(svg('path',{class:'trend',d:'M'+part.map(p=>X(p[0])+','+Y(p[1])).join('L'),fill:'none',stroke:'var(--s1)','stroke-width':3,'stroke-linejoin':'round','stroke-linecap':'round'}));
     if(!proj){const p=points.at(-1);g.append(svg('text',{x:X(ms(p.d))+9,y:Y(p.y)+4,style:'fill:var(--ink);font-weight:600'},p.y));}
     const ring=svg('circle',{r:7,fill:'none',stroke:'var(--ink)','stroke-width':2,visibility:'hidden'}),hair=svg('line',{y1:T,y2:H-B,stroke:'var(--axis)',visibility:'hidden'});g.append(hair,ring);
     let cur=points.length;
@@ -437,6 +465,31 @@ function chart({points,groups,proj,zero,unit,breakDays=45,from,label,tip}){
     g.addEventListener('pointerleave',hide);g.addEventListener('blur',hide);
     g.addEventListener('keydown',ev=>{const s=ev.key==='ArrowLeft'?-1:ev.key==='ArrowRight'?1:0;if(s){ev.preventDefault();show(Math.min(points.length-1,Math.max(0,cur+s)));}});
     box.replaceChildren(g,tipBox);
+  };
+  let w=0;new ResizeObserver(()=>{if(box.clientWidth&&box.clientWidth!==w){w=box.clientWidth;draw();}}).observe(box);return box;
+}
+// A small line for the overview: the variant of now in blue, the others in grey. The bottom is 0.
+function spark(points,x0,now){
+  const W=240,H=64,x1=ms(today()),X=t=>3+(t-x0)/(x1-x0||1)*(W-8),top=Math.max(1,...points.map(p=>p.y)),Y=v=>H-4-v/top*(H-10),s=svg('svg',{viewBox:`0 0 ${W} ${H}`,preserveAspectRatio:'none','aria-hidden':'true'});
+  s.append(svg('line',{x1:0,x2:W,y1:H-1,y2:H-1,stroke:'var(--line)','vector-effect':'non-scaling-stroke'}));
+  for(const mine of[false,true]){let d='',v,t0;
+    for(const p of points){if((p.v===now)!==mine)continue;const t=ms(p.d),join=v===p.v&&(t-t0)/DAY<=45;d+=(join?'L':'M')+X(t)+','+Y(p.y)+(join?'':'h.01');v=p.v;t0=t;}
+    if(d)s.append(svg('path',{d,fill:'none',stroke:mine?'var(--s1)':'var(--other)','stroke-width':mine?2.5:2,'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}));}
+  return s;
+}
+// One square for each week, one row for each year, the newest year first
+const SHADES=[[0,'0',0],[1,'1–2',30],[3,'3–4',55],[5,'5–6',78],[7,'7 or more',100]],shade=n=>n?`color-mix(in srgb,var(--s1) ${SHADES.findLast(q=>n>=q[0])[2]}%,var(--card))`:'var(--line)';
+function calendar({weeks,years}){
+  const keys=Object.keys(weeks).map(Number),first=Math.min(...keys),now=Core.monday(ms(today())),yearOf=Core.weekYear,ty=yearOf(now),rows=[];for(let y=ty;y>=yearOf(first);y--)rows.push(y);
+  const box=el('div',{class:'cal'}),tip=el('div',{class:'tip',hidden:true}),jan=y=>{const w=Core.monday(Date.UTC(y,0,1));return yearOf(w)<y?w+7*DAY:w;};
+  const draw=()=>{
+    const W=Math.max(280,box.clientWidth),L=42,R=34,cw=(W-L-R)/53,big=cw>10,gap=big?3:1,h=Math.max(12,Math.min(18,cw-gap)),rh=h+6,T=22,H=T+rows.length*rh;
+    const s=svg('svg',{viewBox:`0 0 ${W} ${H}`,height:H,role:'img','aria-label':'Sessions in each week. '+rows.map(y=>`${y}: ${years[y]||0} sessions`).join('. ')});
+    for(let m=0;m<12;m+=big?1:3)s.append(svg('text',{x:L+(Date.UTC(ty,m)-Date.UTC(ty,0))/DAY/7*cw,y:12},day(Date.UTC(ty,m),{month:'short'})));
+    rows.forEach((y,r)=>{const top=T+r*rh,j=jan(y);s.append(svg('text',{x:0,y:top+h-3,style:'font-weight:600'},y),svg('text',{x:W,y:top+h-3,'text-anchor':'end'},years[y]||0));
+      for(let w=Math.max(j,first);yearOf(w)===y&&w<=now;w+=7*DAY){const n=weeks[w]||0,x=L+(w-j)/DAY/7*cw,q=svg('rect',{x,y:top,width:cw-gap,height:h,rx:big?3:1,fill:shade(n)});
+        q.addEventListener('pointerenter',()=>{tip.replaceChildren(el('b',{},n?`${n} session${n>1?'s':''}`:'No training'),el('div',{class:'soft'},'Week of '+day(w,{day:'numeric',month:'short',year:'numeric'})));tip.hidden=false;tip.style.left=Math.min(Math.max(0,x-60),box.clientWidth-tip.offsetWidth)+'px';tip.style.top=top-tip.offsetHeight-6+'px';});s.append(q);}});
+    s.addEventListener('pointerleave',()=>{tip.hidden=true;});box.replaceChildren(s,tip);
   };
   let w=0;new ResizeObserver(()=>{if(box.clientWidth&&box.clientWidth!==w){w=box.clientWidth;draw();}}).observe(box);return box;
 }
@@ -819,8 +872,34 @@ function explained(key, main, ...lines) {
   return [el('div', { class: 'head' }, main || el('div'), q), box];
 }
 const PERIODS = [[0, 'Everything'], [730, 'Last 2 years'], [365, 'Last year'], [180, 'Last 6 months']];
-const P = { x: null, days: 730, m: 'best', v: 'all', proj: false }, REST = 'Other variants';
+const P = { x: null, days: 730, m: 'best', v: 'all', proj: false, open: false }, REST = 'Other variants';        // open: one exercise instead of the overview
+const tile = (a, b, c) => el('div', {}, el('span', { class: 'small soft' }, a), el('b', {}, b), el('span', { class: 'small soft' }, c));
+const showChart = key => { P.x = key; P.v = 'all'; P.open = true; render(); scrollTo(0, 0); $('.backl')?.focus({ preventScroll: true }); };
+function overview() {
+  const list = x => Core.entries(M, x.key).filter(e => e.d && !e.est && (e.s || e.done)).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0), lists = M.active.map(x => [x, list(x)]);
+  const x0 = P.days ? ms(today()) - P.days * DAY : Math.min(ms(today()) - DAY, ...lists.filter(([, l]) => l.length).map(([, l]) => ms(l[0].d))), best = e => Math.max(...e.s);
+  const gone = M.archived.filter(x => x.kind !== 'done' && Core.withSets(M, x.key).some(e => e.d));
+  const card = ([x, all]) => {
+    const sets = all.filter(e => e.s), last = x.kind === 'done' ? all.at(-1) : sets.at(-1), top = value => el('span', { class: 'top' }, el('b', {}, x.name), el('span', {}, value)), pts = all.filter(e => ms(e.d) >= x0);
+    if (!last) return x.kind !== 'done' && Core.withSets(M, x.key).some(e => e.d) ? button([top(''), el('small', {}, 'Only older entries')], () => showChart(x.key), { class: 'mini' }) : el('div', { class: 'mini' }, top(''), el('small', {}, all.length ? 'No numbers yet' : 'No entries with a date yet'));
+    if (x.kind === 'done') return el('div', { class: 'mini', title: 'Last done ' + when(last) }, top('✓'), el('small', {}, 'Last done ' + when(last)), spark(pts.map(p => ({ d: p.d, y: .5, v: p.d })), x0));
+    const secs = Core.isSecs(x, last.v), say = n => setsText(x, { s: [n], v: last.v }) + (secs && n < 120 ? ' s' : '');          // reps and seconds never share a line
+    return button([top(say(best(last))), el('small', {}, `${last.v} · best ${say(Math.max(...sets.filter(e => e.v === last.v).map(best)))}`), spark(pts.filter(e => e.s && Core.isSecs(x, e.v) === secs).map(e => ({ d: e.d, y: best(e), v: e.v })), x0, last.v)], () => showChart(x.key), { class: 'mini', title: 'Last done ' + when(last) });
+  };
+  return [el('h1', {}, 'Progress'),
+    el('div', { class: 'filters' }, pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; }), el('p', { class: 'small soft', style: 'padding-bottom:9px' }, 'Your best set each time. Blue is the variant you do now, grey is other variants. Click an exercise for its full chart.')),
+    el('div', { class: 'over' }, lists.map(card)), gone.length ? el('p', { style: 'margin-top:14px' }, button(`Archived exercises (${gone.length})`, () => showChart(gone[0].key), { class: 'link' })) : null, training()];
+}
+function training() {
+  const all = Core.sessions(M), now = Core.monday(ms(today())), year = Core.weekYear(now), first = Math.min(...Object.keys(all.weeks).map(Number)); if (!Object.keys(all.weeks).length) return null;
+  let trained = 0, weeks = 0, rest = 0, longest = 0;
+  for (let w = Math.max(first, Core.monday(ms(year + '-01-04'))); w <= now; w += 7 * DAY) { weeks++; if (all.weeks[w]) { trained++; rest = 0; } else longest = Math.max(longest, ++rest); }
+  return el('section', { class: 'card', style: 'margin-top:20px' }, explained('calendar', el('h2', {}, 'Training calendar'), 'One square is one week, from Monday to Sunday. The number at the end of a row is the total of its squares.', M.cycles.some(c => Object.values(c.c).some(e => e.around)) && 'Your spreadsheet only had the first day of each cycle, so most days before the app are estimates. New workouts use the real day.'),
+    el('div', { class: 'tiles' }, tile(`Sessions in ${year}`, all.years[year] || 0, 'so far'), tile('Weeks trained', `${trained} of ${weeks}`, 'in ' + year), tile('Longest break', longest === 1 ? '1 week' : longest + ' weeks', 'in ' + year)), calendar(all),
+    el('div', { class: 'scale' }, 'Sessions a week:', SHADES.map(([n, t]) => el('span', {}, el('i', { style: 'background:' + shade(n) }), t))));
+}
 function progressView() {
+  if (!P.open && M.active.length) return overview();
   const dated = x => Core.withSets(M, x.key).filter(e => e.d), can = M.active.filter(x => x.kind !== 'done'), gone = M.archived.filter(x => x.kind !== 'done' && dated(x).length);
   const x = [...can, ...gone].find(x => x.key === P.x) || can.find(x => dated(x).length) || can[0];
   if (!x) return [el('h1', {}, 'Progress'), el('p', { class: 'soft', style: 'margin-top:16px' }, 'Add an exercise first.')];
@@ -833,8 +912,7 @@ function progressView() {
   const unit = all.length && secs(all.at(-1).v) ? 'Secs' : 'Reps', what = P.m === 'best' ? 'Best set' : 'Total';
   const lastV = all.at(-1)?.v, ref = all.filter(e => e.v === lastV), now = ref.at(-1), top = now && ref.reduce((a, b) => b.y >= a.y ? b : a);
   const pr = P.proj && now ? { ...Core.project(ref, today()), c: c1(lastV) === 'var(--other)' ? 'var(--ink2)' : c1(lastV) } : null, line = pr?.line, end = line?.at(-1), undated = (M.old[x.key] || []).length;
-  const tile = (a, b, c) => el('div', {}, el('span', { class: 'small soft' }, a), el('b', {}, b), el('span', { class: 'small soft' }, c));
-  return [el('h1', {}, 'Progress'),
+  return [M.active.length ? button('‹ All exercises', () => { P.open = false; render(); scrollTo(0, 0); }, { class: 'link backl' }) : null, el('h1', {}, 'Progress'),
     el('div', { class: 'filters' }, pick('pi', 'Exercise', [...can.map(x => [x.key, x.name]), { group: 'Archived', items: gone.map(x => [x.key, x.name]) }], P.x, v => { P.x = v; P.v = 'all'; }), pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; }), pick('pm', 'Measure', [['best', 'Best set'], ['total', 'Total of all sets']], P.m, v => { P.m = v; }), pick('pv', 'Variant', [['all', 'All variants'], ...vs.map(v => [v, v])], P.v, v => { P.v = v; }),
       el('label', { class: 'switch' }, el('input', { type: 'checkbox', id: 'proj', checked: P.proj, onchange: e => { P.proj = e.target.checked; render(); $('#proj').focus(); } }), 'Show projection')),
     el('div', { class: 'card' },
@@ -852,15 +930,18 @@ function progressView() {
 /* ---------- Weight ---------- */
 let wd = 0;
 function weightView() {
-  const from = wd ? ms(today()) - wd * DAY : null, pts = M.weight.filter(w => !from || ms(w.d) >= from).map(w => ({ d: w.d, y: w.kg, line: 'w' })), last = M.weight.at(-1);
+  const from = wd ? ms(today()) - wd * DAY : null, all = M.weight.map(w => ({ d: w.d, y: w.kg, line: 'w' })), pts = all.filter(p => !from || ms(p.d) >= from), last = M.weight.at(-1);
+  // The line follows all weigh-ins, and shows the part in the period
+  const parts = all.length >= 5 ? Core.smooth(all).map(l => l.filter(p => !pts.length || p[0] >= ms(pts[0].d))).filter(l => l.length > 1) : [], trend = parts.length ? parts : null;
   const kg = el('input', { id: 'kg', type: 'number', inputmode: 'decimal', step: '0.1', min: 30, max: 250, required: true, placeholder: last?.kg ?? '' }), dt = el('input', { id: 'wdate', type: 'date', required: true, value: today(), max: today() });
   const save = e => { e.preventDefault(); const id = 'w|' + dt.value, old = M.weight.find(w => w.d === dt.value); commit([{ id, kg: +kg.value, base: Store.map.get(id)?.seen }], `${kg.value} kg saved for ${fmt(dt.value)}${old ? `, replacing ${old.kg} kg` : ''}.`); };
   const remove = w => button('Delete', () => commit([{ id: 'w|' + w.d, del: 1, base: Store.map.get('w|' + w.d)?.seen }], `${w.y} kg deleted.`), { class: 'danger', style: 'padding:2px 10px', 'aria-label': `Delete ${w.y} kg, ${fmt(w.d)}` });
   return [el('h1', {}, 'Weight'), el('div', { class: 'filters' }, pick('wp', 'Period', PERIODS, wd, v => { wd = +v; })),
     el('div', { class: 'today' },
       el('div', { class: 'card' }, explained('weight', last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
+          trend && 'Each dot is a weigh-in. The line shows the general direction, so one high or low day matters less. It stops where you did not weigh yourself for more than 100 days.',
           M.weight.length > 50 && 'The spreadsheet repeated your weight every day. Here you see only the days it changed.'),
-        pts.length ? chart({ points: pts, groups: [{ n: 'w', c: 'var(--s1)' }], unit: 'kg', breakDays: 100, from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
+        pts.length ? chart({ points: pts, groups: [{ n: 'w', c: trend ? 'var(--other)' : 'var(--s1)' }], trend, unit: 'kg', breakDays: 100, from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
         pts.length ? table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, remove(p)]), 'Show all weigh-ins') : null),
       el('form', { class: 'card form', onsubmit: save }, el('h2', { style: 'margin:0' }, 'Add a weigh-in'), el('div', {}, el('label', { for: 'kg' }, 'Weight (kg)'), kg), el('div', {}, el('label', { for: 'wdate' }, 'Day'), dt), el('div', {}, el('button', { class: 'primary' }, 'Save'))))];
 }
@@ -1024,7 +1105,7 @@ function notice() {
 
 /* ---------- Start ---------- */
 const VIEWS = { Today: todayView, Progress: progressView, History: historyView, Weight: weightView, Exercises: exercisesView };
-const go = v => leave(() => { view = v; render(); scrollTo(0, 0); });
+const go = v => leave(() => { view = v; P.open = false; render(); scrollTo(0, 0); });
 function render() {
   if (shownDay !== today() && !formId && !editing) here = null;        // a new day starts on the next exercise
   formId = null; shownDay = today();
