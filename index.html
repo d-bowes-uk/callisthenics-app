@@ -41,7 +41,7 @@ label,.lab{display:block;font-weight:600;margin:0 0 4px}
 .cycle button{width:100%;height:100%;background:none;padding:5px 3px 5px 5px;font-size:.78rem;line-height:1.25;text-align:left;overflow-wrap:anywhere}.cycle button:hover{border-color:var(--ink)}
 .cycle span{display:inline-block;max-width:100%}.cycle i{font-style:normal;font-weight:700;color:var(--s1)}
 .wide .cycle button{font-size:.75rem}.wide .cycle i{margin-right:-2px}        /* OpenDyslexic has wide letters */
-.cycle .done button{background:var(--wash);border-color:var(--wash)}.cycle .done button:hover{border-color:var(--s1)}.cycle .skip button{border-style:dashed;color:var(--ink2)}
+.cycle .done button{background:var(--wash);border-color:var(--wash)}.cycle .done button:hover{border-color:var(--s1)}.cycle .skip button{border:1px dashed color-mix(in srgb,var(--ink2) 80%,var(--axis));color:var(--ink2)}.cycle .skip button:hover{border-color:var(--ink)}
 .cycle .here button{background:var(--ink);border:1px solid var(--ink);color:var(--page);font-weight:600}.cycle .here i{color:inherit}
 @container(max-width:60em){.cycle{grid-template-columns:repeat(6,minmax(0,1fr))}}
 @container(36em<width<=66em){.wide .cycle{grid-template-columns:repeat(6,minmax(0,1fr))}}
