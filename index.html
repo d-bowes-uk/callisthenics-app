@@ -88,12 +88,13 @@ table{border-collapse:collapse;width:100%;font-size:.875rem}th,td{text-align:lef
 .grid small{display:block;color:var(--ink2);line-height:1.3}.hit{background:var(--wash)!important}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line)}.row:first-of-type{border:0}.row>:first-child{flex:1 1 8rem;min-width:0}
 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
-dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog[closedby]{width:min(780px,92vw)}/* Settings */dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog[closedby]{width:min(780px,92vw)}/* Settings */dialog:has(.entries){width:min(720px,92vw)}dialog::backdrop{background:rgba(0,0,0,.4)}
 .flag{background:var(--warn);border-radius:8px;padding:8px 12px;font-size:.875rem}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--page);border-radius:10px;padding:10px 12px 10px 18px;display:flex;gap:16px;align-items:center;z-index:9;max-width:92vw}#toast button{background:none;color:inherit;border-color:currentColor;padding:4px 12px}
 #toast{overflow:hidden;width:max-content}#toast button{flex:none}#toast .shut{border:0;padding:0;width:36px;height:36px;margin:-4px -4px -4px -10px;display:grid;place-items:center}.shut svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}#toast .shut:hover{background:color-mix(in srgb,currentColor 18%,transparent)}
 .count{font-variant-numeric:tabular-nums}.drain{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--s1);transform-origin:left}
 @media(prefers-reduced-motion:reduce){.drain{display:none}}
+.entries{max-height:55vh}.entries td{padding-block:5px;vertical-align:middle}.entries td:last-child{position:sticky;right:0;background:var(--card);text-align:right}.entries td button{padding:4px 12px}        /* Edit stays in view on a phone */
 details{margin-top:14px}summary{cursor:pointer;color:var(--ink2)}details .scroll{max-height:300px;margin-top:8px}
 [hidden]{display:none!important}
 @media(max-width:800px){.bar,main{padding-left:16px;padding-right:16px}.today,.cols,.two{grid-template-columns:minmax(0,1fr)}.bar{gap:0 20px}nav button{padding:8px 8px 6px}}
@@ -123,7 +124,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='2.7';
+const VERSION='2.8';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -770,15 +771,16 @@ function historyView() {
   return [el('h1', {}, 'History'), el('div', { class: 'filters' }, el('div', { style: 'min-width:280px' }, el('label', { for: 'q' }, 'Search notes and variants'), el('input', { id: 'q', type: 'search', value: query, placeholder: 'For example: holiday, tired, archer', oninput: e => { query = e.target.value; fill(); } })), count),
     el('div', { class: 'scroll', tabindex: 0, role: 'region', 'aria-label': 'History' }, el('table', { class: 'grid' }, el('thead', {}, el('tr', {}, el('th', {}, 'Cycle started'), xs.map(x => el('th', {}, x.name)))), body))];
 }
-function edit(c, x) {
-  const e = c.c[x.key], id = `e|${c.n}|${x.key}`, base = Store.map.get(id)?.seen, d = $('#dlg'), isDone = x.kind === 'done', msg = el('p', { class: 'alert', role: 'alert' });
+// Adds or changes an entry. c is its cycle, or null for an old entry without one. back is where Cancel goes, if not just out of the window
+function edit(c, x, old, back) {
+  const e = c ? c.c[x.key] : old, id = c ? `e|${c.n}|${x.key}` : old.id, undated = !c || c.e, base = Store.map.get(id)?.seen, d = $('#dlg'), isDone = x.kind === 'done', msg = el('p', { class: 'alert', role: 'alert' });
   const sets = setBoxes('es', () => { msg.textContent = ''; }), variant = variantPicker('ev', x, e?.v || usualVariant(x)), chips = tagChips(e?.g), note = el('textarea', { id: 'en', rows: 2 }, e?.n || '');
   sets.fill(e?.s?.length || 3, e?.s);
-  const date = c.e ? null : el('input', { id: 'ed', type: 'date', required: true, value: e?.d || c.d, max: today() }), done = el('input', { type: 'checkbox', checked: !e || !!e.done }), routine = el('input', { id: 'er', value: e?.r || '' });
+  const date = undated ? null : el('input', { id: 'ed', type: 'date', required: true, value: e?.d || c.d, max: today() }), done = el('input', { type: 'checkbox', checked: !e || !!e.done }), routine = el('input', { id: 'er', value: e?.r || '' });
   const finish = async (rec, text) => { if (await commit([{ ...rec, id, base }, ...(rec.v && rec.v !== e?.v ? unhide(x, rec.v) : [])], text, { label: `${x.name}: ${text[0].toLowerCase()}${text.slice(1, -1)}` })) d.close(); else msg.textContent = 'Not saved.'; };
   const save = ev => {
     ev.preventDefault();
-    const s = sets.read(), r = { ...e, d: date ? date.value : e?.d || c.d, n: note.value.trim(), g: [...chips.tags] };
+    const s = sets.read(), r = { ...e, d: date ? date.value : e?.d || c?.d || null, n: note.value.trim(), g: [...chips.tags] };
     if (!date || r.d === e?.d) r.around = e ? e.around : 1; else r.around = 0;
     if (isDone) Object.assign(r, done.checked ? { done: 1, skip: 0, r: routine.value.trim() } : { done: 0, r: '', skip: e && !e.done ? e.skip : 1 });
     else if (s.length) { if (!variant.value()) return variant.focus(); Object.assign(r, { s, v: variant.value(), skip: 0 }); }
@@ -788,15 +790,15 @@ function edit(c, x) {
   };
   const alt = e?.alt;
   d.replaceChildren(el('form', { class: 'form', onsubmit: save },
-    el('div', {}, el('h2', { style: 'margin:0' }, x.name), el('p', { class: 'soft small' }, c.e ? 'No date in your spreadsheet' : `Cycle started ${fmt(c.d)}`)),
-    alt ? el('div', { class: 'flag' }, el('p', { style: 'margin-bottom:8px' }, `⚠ Two devices saved this. ${e.by}: ${cellText(x, e)}, ${fmt(e.d)}. ${alt.by}: ${cellText(x, alt)}, ${fmt(alt.d)}.`),
+    el('div', {}, el('h2', { style: 'margin:0' }, x.name), el('p', { class: 'soft small' }, undated ? 'No date in your spreadsheet' : `Cycle started ${fmt(c.d)}`)),
+    alt ? el('div', { class: 'flag' }, el('p', { style: 'margin-bottom:8px' }, `⚠ Two devices saved this. ${e.by}: ${cellText(x, e)}, ${c ? fmt(e.d) : 'No date'}. ${alt.by}: ${cellText(x, alt)}, ${c ? fmt(alt.d) : 'No date'}.`),
       el('div', { class: 'actions' }, button(`Use ${e.by}`, () => finish({ ...e }, 'Choice saved.')), button(`Use ${alt.by}`, () => finish({ ...alt }, 'Choice saved.')))) : null,
-    isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, 'Sets'), sets.row), variant.node],
+    isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, Core.isSecs(x, e?.v || usualVariant(x)) ? 'Sets, in seconds' : 'Sets'), sets.row), variant.node],
     date ? el('div', {}, el('label', { for: 'ed' }, 'Day'), date, e?.around ? el('p', { class: 'small soft', style: 'margin-top:4px' }, 'Estimated from the start of the cycle. Change it if you remember the real day.') : null) : null,
     chips.node, el('div', {}, el('label', { for: 'en' }, 'Note'), note),
     e?.x ? el('p', { class: 'small soft' }, 'Original Excel text: ' + e.x) : null, msg,
-    el('div', { class: 'actions' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', () => d.close()), e ? button('Delete', () => finish({ del: 1 }, 'Entry deleted.'), { class: 'danger', style: 'margin-left:auto' }) : null)));
-  d.showModal();
+    el('div', { class: 'actions' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', () => { if (back) back(); else d.close(); }), e ? button('Delete', () => finish({ del: 1 }, 'Entry deleted.'), { class: 'danger', style: 'margin-left:auto' }) : null)));
+  if (d.open) { d.scrollTop = 0; d.querySelector('form input').focus(); } else d.showModal();
 }
 
 /* ---------- Progress ---------- */
@@ -867,10 +869,14 @@ function exercisesView() {
   return [el('div', { class: 'row', style: 'padding:0 0 16px' }, el('div', {}, el('h1', {}, 'Exercises'), el('p', { class: 'soft' }, 'Archiving takes an exercise out of your cycle and keeps its history.')), button('Add an exercise', () => nameDialog(), { class: 'primary' })),
     el('div', { class: 'cols' }, el('section', { class: 'card' }, el('h2', {}, `In your cycle (${M.active.length})`), M.active.map(row)), el('section', { class: 'card' }, el('h2', {}, `Archived (${M.archived.length})`), M.archived.length ? M.archived.map(row) : el('p', { class: 'soft' }, 'None.')))];
 }
-function showEntries(x) {
-  const d = $('#dlg'), list = Core.entries(M, x.key).reverse();
-  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, x.name), list.length ? el('div', { class: 'scroll', tabindex: 0, style: 'max-height:55vh' }, el('table', {}, el('thead', {}, el('tr', {}, ['Date', x.kind === 'secs' ? 'Sets (secs)' : 'Sets', 'Variant', 'Note'].map(h => el('th', {}, h)))), el('tbody', {}, list.map(e => el('tr', {}, [when(e), cellText(x, e), e.v || '', e.s || e.done || e.skip ? extra(e) : ''].map(t => el('td', {}, t))))))) : el('p', { class: 'soft' }, 'Nothing yet.'), el('div', { class: 'actions' }, button('Close', () => d.close(), { class: 'primary' }))));
-  d.showModal();
+// All entries of one exercise. Cancel in the edit window comes back here, to the row it was opened from (at)
+function showEntries(x, at) {
+  const d = $('#dlg'), list = Core.entries(M, x.key).reverse(); dirty = false;
+  const change = e => e.cyc ? edit(M.cycles.find(c => c.n === e.cyc), x, null, () => showEntries(x, e.id)) : edit(null, x, M.old[x.key].find(o => o.id === e.id), () => showEntries(x, e.id));
+  const row = e => el('tr', {}, [when(e), cellText(x, e) + (e.alt ? ' ⚠ two versions' : ''), e.v || '', e.s || e.done || e.skip ? extra(e) : ''].map(t => el('td', {}, t)), el('td', {}, button('Edit', () => change(e), { 'data-id': e.id, 'aria-label': `Edit ${when(e)}, ${cellText(x, e)}` })));
+  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, x.name), list.length ? el('div', { class: 'scroll entries', tabindex: 0 }, el('table', {}, el('thead', {}, el('tr', {}, ['Date', x.kind === 'secs' ? 'Sets (secs)' : 'Sets', 'Variant', 'Note', ''].map(h => el('th', {}, h)))), el('tbody', {}, list.map(row)))) : el('p', { class: 'soft' }, 'Nothing yet.'), el('div', { class: 'actions' }, button('Close', () => d.close(), { class: 'primary' }))));
+  if (!d.open) d.showModal();
+  if (at) { const b = d.querySelector(`[data-id="${CSS.escape(at)}"]`); b?.focus({ preventScroll: true }); b?.scrollIntoView({ block: 'center' }); }
 }
 function variantsDialog(x) {
   const d = $('#dlg'), all = Core.entries(M, x.key), vs = Core.byUse(all.filter(e => e.v)), shown = vs.filter(v => !hidden(x, v)), msg = el('p', { class: 'alert', role: 'alert' });
