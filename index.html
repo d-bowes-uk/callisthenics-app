@@ -73,7 +73,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-weight:600;padding:
 .seg{display:flex;gap:8px;flex-wrap:wrap}.seg label{position:relative;font-weight:400;margin:0;border:1px solid color-mix(in srgb,var(--s1) 35%,var(--card));background:var(--wash);border-radius:8px;padding:8px 14px;cursor:pointer}.seg label:hover{border-color:var(--s1)}.seg label:has(:checked){border-color:var(--btn);background:var(--btn);color:#fff;font-weight:600}.seg label:has(:focus-visible){outline:3px solid var(--s1);outline-offset:2px}.seg input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
 .chips{display:flex;gap:8px;flex-wrap:wrap}.chips button{border-radius:99px;padding:5px 14px;font-size:.9rem}
 .chips button{background:var(--wash);border-color:color-mix(in srgb,var(--s1) 35%,var(--card))}.chips button:hover{border-color:var(--s1)}.chips button[aria-pressed=true]{background:var(--btn);border-color:var(--btn);color:#fff;font-weight:600}
-.last{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:auto 1fr;column-gap:14px;font-size:1.05rem;line-height:1.45}.last>li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}.last>li:first-child{border:0;padding-top:0}.last .when{color:var(--ink2);white-space:nowrap}.last ul{margin:0;padding-left:1.1em;list-style:disc}.last ul li::marker{color:var(--ink2)}
+.last{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:auto 1fr;column-gap:14px;font-size:1.05rem;line-height:1.45}.last>li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}.last>li:first-child{border:0;padding-top:0}.last .when{color:var(--ink2);white-space:nowrap}.last ul{margin:0;padding-left:1.1em;list-style:disc}.last ul li::marker{color:var(--ink2);font-size:.8em}        /* bullets about 4 px across (David, 18 Dec 2026) */
 .where{padding:14px 16px;border:1px solid var(--line,#ccc);border-radius:10px;display:grid;gap:10px}
 .where p{margin:0}
 .where code{font:inherit;font-weight:700;user-select:all}
@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.6';
+const VERSION='4.7';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1146,22 +1146,29 @@ function neckView(x, can, gone) {
 }
 
 /* ---------- Weight ---------- */
-let wd = 0;
+let wd = 0, wEdit = null;        // wEdit: the weigh-in being changed in the form, { d, kg }
 function weightView() {
   const from = wd ? ms(today()) - wd * DAY : null, all = M.weight.map(w => ({ d: w.d, y: w.kg, line: 'w' })), pts = all.filter(p => !from || ms(p.d) >= from), last = M.weight.at(-1);
   // Everything: one curve through all weigh-ins. A shorter period: a smoothed average that looks about a tenth of the period either side of each day
   const lead = from ? all.findLast(p => ms(p.d) < from)?.y : null, half = wd / 10, part = from ? Core.smooth(all, from, half) : Core.curve(all), trend = part?.length > 1 ? part : null;
-  const kg = el('input', { id: 'kg', type: 'number', inputmode: 'decimal', step: '0.1', min: 30, max: 250, required: true, placeholder: last?.kg ?? '' }), dt = el('input', { id: 'wdate', type: 'date', required: true, value: today(), max: today() });
-  const save = e => { e.preventDefault(); const id = 'w|' + dt.value, old = M.weight.find(w => w.d === dt.value); commit([{ id, kg: +kg.value, base: Store.map.get(id)?.seen }], `${kg.value} kg saved for ${fmt(dt.value)}${old ? `, replacing ${old.kg} kg` : ''}.`); };
-  const remove = w => button('Delete', () => commit([{ id: 'w|' + w.d, del: 1, base: Store.map.get('w|' + w.d)?.seen }], `${w.y} kg deleted.`), { class: 'danger', style: 'padding:2px 10px', 'aria-label': `Delete ${w.y} kg, ${fmt(w.d)}` });
+  const kg = el('input', { id: 'kg', type: 'number', inputmode: 'decimal', step: '0.1', min: 30, max: 250, required: true, placeholder: last?.kg ?? '', value: wEdit?.kg ?? '' }), dt = el('input', { id: 'wdate', type: 'date', required: true, value: wEdit?.d ?? today(), max: today() });
+  // Saving on a day that has a weigh-in replaces it. Changing an old weigh-in to another day moves it there.
+  const save = e => {
+    e.preventDefault(); const id = 'w|' + dt.value, old = M.weight.find(w => w.d === dt.value), moved = wEdit && wEdit.d !== dt.value ? wEdit : null, rec = i => ({ id: i, base: Store.map.get(i)?.seen });
+    commit([{ ...rec(id), kg: +kg.value }, ...(moved ? [{ ...rec('w|' + moved.d), del: 1 }] : [])],
+      `${kg.value} kg saved for ${fmt(dt.value)}${old ? `, replacing ${old.kg} kg` : ''}${moved ? `, moved from ${fmt(moved.d)}` : ''}.`, { saved: () => { wEdit = null; } });
+  };
+  const change = w => button('Edit', () => { wEdit = { d: w.d, kg: w.y }; render(); $('#kg').focus(); $('#kg').scrollIntoView({ block: 'center' }); }, { style: 'padding:2px 10px', 'aria-label': `Edit ${w.y} kg, ${fmt(w.d)}` });
+  const remove = w => button('Delete', () => commit([{ id: 'w|' + w.d, del: 1, base: Store.map.get('w|' + w.d)?.seen }], `${w.y} kg deleted.`, { saved: () => { if (wEdit?.d === w.d) wEdit = null; } }), { class: 'danger', style: 'padding:2px 10px', 'aria-label': `Delete ${w.y} kg, ${fmt(w.d)}` });
   return [el('h1', {}, 'Weight'), el('div', { class: 'filters' }, pick('wp', 'Period', PERIODS, wd, v => { wd = +v; })),
     el('div', { class: 'today' },
       el('div', { class: 'card' }, explained('weight', last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
           trend && 'The line stays at your last weight until the next weigh-in. ' + (from ? `The dotted curve is a smoothed average of your weight, looking about ${Math.round(half / 7)} weeks either side of each day, so it follows the ups and downs of this period.` : 'The dotted curve shows the general direction of all your weigh-ins, like the one in your spreadsheet.'),
           M.weight.length > 50 && 'The spreadsheet repeated your weight every day. Here you see only the days it changed.'),
         pts.length ? chart({ points: pts, groups: [{ n: 'w', c: 'var(--s1)' }], trend, stairs: true, lead, breakDays: Infinity, unit: 'kg', from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
-        pts.length ? table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, remove(p)]), 'Show all weigh-ins') : null),
-      el('form', { class: 'card form', onsubmit: save }, el('h2', { style: 'margin:0' }, 'Add a weigh-in'), el('div', {}, el('label', { for: 'kg' }, 'Weight (kg)'), kg), el('div', {}, el('label', { for: 'wdate' }, 'Day'), dt), el('div', {}, el('button', { class: 'primary' }, 'Save'))))];
+        pts.length ? table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, el('span', { class: 'pmrow' }, change(p), remove(p))]), 'Show all weigh-ins') : null),
+      el('form', { class: 'card form', onsubmit: save }, el('h2', { style: 'margin:0' }, wEdit ? `Edit the weigh-in of ${fmt(wEdit.d)}` : 'Add a weigh-in'), el('div', {}, el('label', { for: 'kg' }, 'Weight (kg)'), kg), el('div', {}, el('label', { for: 'wdate' }, 'Day'), dt),
+        el('div', { class: 'actions' }, el('button', { class: 'primary' }, 'Save'), wEdit ? button('Cancel', () => { wEdit = null; render(); }) : null)))];
 }
 
 /* ---------- Exercises ---------- */
@@ -1365,7 +1372,7 @@ function notice() {
 
 /* ---------- Start ---------- */
 const VIEWS = { Today: todayView, Progress: progressView, History: historyView, Weight: weightView, Exercises: exercisesView };
-const go = v => leave(() => { view = v; P.open = false; render(); scrollTo(0, 0); });
+const go = v => leave(() => { view = v; P.open = false; wEdit = null; render(); scrollTo(0, 0); });
 function render() {
   if (shownDay !== today() && !formId && !editing) here = null;        // a new day starts on the next exercise
   formId = null; shownDay = today();
