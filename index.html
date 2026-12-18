@@ -129,6 +129,22 @@ button:disabled{opacity:.5;cursor:default}
 .alert{color:light-dark(#a82020,#ff9a92);font-weight:600}
 .cell-new{color:transparent}.cell-new:hover,.cell-new:focus{color:var(--ink2)}
 .check{display:flex;align-items:center;gap:8px;font-weight:400;margin:8px 0 0}.check input{width:18px;height:18px}
+/* Neck (v4.2): every value is one click. Labels on the left; light blue choices, the chosen one dark blue (David's design, 18 Dec 2026) */
+.neckform{display:grid;gap:16px}.neckform h3{font-size:1.05rem;margin:0}
+.nsides{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px 24px}.nside{display:grid;gap:10px;align-content:start}.nside h3{margin-bottom:2px}
+.nfront{display:grid;gap:12px;border-top:1px solid var(--line);padding-top:14px}.nfront>div:not(.nhead){display:grid;gap:12px}.nfront>[hidden]{display:none}
+.nhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.nrow{display:grid;grid-template-columns:56px minmax(0,1fr);align-items:center;gap:4px}.nfront .nrow{grid-template-columns:104px minmax(0,1fr)}
+.nlab{color:var(--ink2);font-size:.875rem}
+.opts{display:flex;min-width:0}.opts label{margin:0;font-weight:400;cursor:pointer;position:relative}
+.opts input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
+.opts span{display:flex;align-items:center;justify-content:center;height:32px;background:var(--wash);border:1px solid color-mix(in srgb,var(--s1) 35%,var(--card));color:var(--ink)}
+.opts label:hover span{border-color:var(--s1)}.opts :checked+span{background:var(--btn);border-color:var(--btn);color:#fff;font-weight:700}.opts :focus-visible+span{outline:3px solid var(--s1);outline-offset:2px;position:relative;z-index:1}
+.dots{gap:5px}.dots span{width:32px;border-radius:50%}
+.steps label{flex:1 1 0;min-width:0}.steps label+label span{border-left-width:0}.steps span{font-size:.875rem;padding:0 2px}.steps label:first-child span{border-radius:999px 0 0 999px}.steps label:last-child span{border-radius:0 999px 999px 0}
+.sw label{flex:none}.sw span{padding:0 14px;font-size:.9rem}
+.pmrow{display:flex;gap:6px}.pm{width:36px;height:30px;padding:0;font-size:1.15rem;font-weight:700;line-height:1}.pm:disabled{opacity:.4;cursor:default}
+dialog:has(.neckform){width:min(720px,92vw)}
 </style>
 </head>
 <body>
@@ -139,7 +155,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.1';
+const VERSION='4.2';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -150,7 +166,8 @@ const VERSION='4.1';
      w|2026-12-16      a weigh-in: kg
      s|tags            the quick tags, in order: list. Without this record, the app's own list is used
    An exercise of kind neck keeps each session in k: b and lr are the bands (each 1 to 5) for Back and for Left/Right, bt and lrt their
-   seconds, fh and ft the height (cm) and seconds of Front, fx 1 when Front was done but not measured. A done entry without k was not measured.
+   seconds, fh, fd and ft the height (cm), the distance from the support to the toes (cm, from v4.2) and the seconds of Front, fx 1 when
+   Front was done but not measured. A done entry without k was not measured.
    The newest record for an id wins. del marks something removed.
    p is the newest time the author had seen for that id, so two devices changing the same thing unseen can be noticed. */
 const Core = (() => {
@@ -268,13 +285,16 @@ const Core = (() => {
   }
 
   /* Neck sessions. A row with no bands, or Front with nothing, was left out. */
+  const front = k => [k.fh && k.fh + ' cm high', k.fd && k.fd + ' cm away', k.ft && k.ft + ' s'].filter(Boolean).join(', ');
   const neckRows = k => [['Back', k?.b?.length ? `${k.b.join('+')}, ${k.bt || 60} s` : ''],
-    ['Front', k?.fh || k?.ft ? [k.fh && k.fh + ' cm', k.ft && k.ft + ' s'].filter(Boolean).join(', ') : k?.fx ? 'Not measured' : ''],
+    ['Front', k?.fh || k?.fd || k?.ft ? front(k) : k?.fx ? 'Not measured' : ''],
     ['Left/Right', k?.lr?.length ? `${k.lr.join('+')}, ${k.lrt || 60} s` : '']].filter(r => r[1]);
+  // Short form for the History grid: h is the height and d the distance from the support to the toes, in cm
+  const short = (n, t, k) => n === 'Front' ? t === 'Not measured' ? '✓' : [k.fh && 'h' + k.fh, k.fd && 'd' + k.fd, k.ft && k.ft + 's'].filter(Boolean).join(' ') : t.replace(', 60 s', '').replace(/, (\d+) s/, ' $1s');
   const SHORT = { Back: 'B', Front: 'F', 'Left/Right': 'L/R' };
-  const neckText = (k, short) => {
+  const neckText = (k, brief) => {
     const rows = neckRows(k); if (!rows.length) return 'Not measured';
-    return rows.map(([n, t]) => short ? SHORT[n] + ' ' + (t === 'Not measured' ? '✓' : (' ' + t).replace(', 60 s', '').replace(/,? (\d+) (s|cm)/g, ' $1$2').trim()) : `${n}: ${t === 'Not measured' ? 'not measured' : t}`).join(' · ');
+    return rows.map(([n, t]) => brief ? SHORT[n] + ' ' + short(n, t, k) : `${n}: ${t === 'Not measured' ? 'not measured' : t}`).join(' · ');
   };
   // The height of a point on the ladder graph: one row for each total of bands, and inside the row 50 s at the bottom up to 70 s
   const rung = (bands, secs) => sum(bands) + Math.min(20, Math.max(0, (secs || 60) - 50)) / 25;
@@ -727,35 +747,48 @@ function setBoxes(id, onchange) {
     last: a => { faint = a || []; if (boxes().every(b => b.value === '')) fill(faint.length || 3); else boxes().forEach((b, k) => { b.placeholder = faint[k] ?? ''; }); },
   };
 }
-/* ---------- Neck: bands and time for Back and Left/Right, height and time for Front ---------- */
-const BANDS = [['', '–'], ...[1, 2, 3, 4, 5].map(n => [n, n])], HOLD = [50, 55, 60, 65, 70];
+/* ---------- Neck: bands and time for Back and Left/Right; height, distance and time for Front ---------- */
+// Every value is one click in a row of choices, with its label on the left (David's design, 18 Dec 2026)
+const range = (a, b, step) => Array.from({ length: (b - a) / step + 1 }, (_, i) => a + i * step);
+const HOLD = range(50, 70, 5), HEIGHT = range(70, 130, 5), AWAY = range(100, 200, 10), FRONT = range(60, 120, 5);
 // Key order is fixed, so two sessions with the same numbers read the same
-const neckKey = k => JSON.stringify(k ? ['b', 'bt', 'fh', 'ft', 'fx', 'lr', 'lrt'].map(n => k[n] ?? null) : null);
+const neckKey = k => JSON.stringify(k ? ['b', 'bt', 'fh', 'ft', 'fx', 'lr', 'lrt', 'fd'].map(n => k[n] ?? null) : null);
+let groups = 0;
+// A row of radio buttons drawn as circles or as a scale. A saved value that is not on the scale is added to it.
+function choices(label, vals, v, cls) {
+  const name = 'ch' + ++groups; if (v && !vals.includes(v)) vals = [...vals, v].sort((a, b) => a - b);
+  const box = el('div', { class: 'opts ' + cls, role: 'radiogroup', 'aria-label': label }, vals.map(n => el('label', {}, el('input', { type: 'radio', name, value: n, checked: n === v }), el('span', {}, n))));
+  return { box, get: () => +box.querySelector(':checked')?.value || null };
+}
+const line = (text, box) => el('div', { class: 'nrow' }, el('span', { class: 'nlab' }, text), box);
+const changed = ev => ev.target.dispatchEvent(new Event('input', { bubbles: true }));
 function neckBoxes(id, k) {
   const part = (key, name) => {
-    const row = el('div', { class: 'sets' }), boxes = () => [...row.querySelectorAll('select.band')];
-    const time = el('select', { id: `${id}-${key}t` }, HOLD.map(s => option(k?.[key + 't'] || 60, [s, s + ' s'])));
-    const add = (v, focus) => {
-      const n = boxes().length + 1, s = el('select', { id: `${id}-${key}${n}`, class: 'band', 'aria-label': `${name}, band ${n}` }, BANDS.map(o => option(v ?? '', o)));
-      row.insertBefore(el('div', {}, el('label', { for: s.id }, 'Band ' + n), s), row.querySelector('.setbtn')); if (focus) s.focus();
-    };
-    row.append(button('+ Band', ev => { add('', true); ev.target.dispatchEvent(new Event('input', { bubbles: true })); }, { class: 'setbtn', 'aria-label': `Add a band to ${name}`, title: 'Add a band' }),
-      button('− Band', ev => { const b = boxes(); if (b.length) { b.at(-1).parentElement.remove(); ev.target.dispatchEvent(new Event('input', { bubbles: true })); } }, { class: 'setbtn', 'aria-label': `Remove the last band from ${name}`, title: 'Remove the last band' }),
-      el('div', { class: 'hold' }, el('label', { for: time.id }, 'Time'), time));
-    (k ? k[key] || [] : ['', '']).forEach(v => add(v));
-    return { node: el('fieldset', {}, el('legend', {}, name), row), first: () => boxes()[0] || row.querySelector('button'),
-      get: () => { const b = boxes().map(s => +s.value).filter(Boolean); return b.length ? { [key]: b, [key + 't']: +time.value } : {}; } };
+    const list = el('div', {}), bands = [];
+    const add = v => { const c = choices(`${name}, band ${bands.length + 1}`, [1, 2, 3, 4, 5], v, 'dots'); bands.push(c); list.append(line('Band ' + bands.length, c.box)); };
+    const less = button('−', ev => { bands.pop(); list.lastChild.remove(); less.disabled = !bands.length; changed(ev); }, { class: 'pm', 'aria-label': `Remove the last band from ${name}`, title: 'Remove the last band' });
+    const more = button('+', ev => { add(null); less.disabled = false; changed(ev); }, { class: 'pm', 'aria-label': `Add a band to ${name}`, title: 'Add a band' });
+    const time = choices(`${name}, time in seconds`, HOLD, k?.[key + 't'] || 60, 'steps');
+    (k ? k[key] || [] : [null, null]).forEach(add); less.disabled = !bands.length;
+    return { node: el('section', { class: 'nside', id: `${id}-${key}` }, el('h3', {}, name), list, line('Bands', el('div', { class: 'pmrow' }, less, more)), line('Time (s)', time.box)), first: () => list.querySelector('input') || more,
+      get: () => { const b = bands.map(c => c.get()).filter(Boolean); return b.length ? { [key]: b, [key + 't']: time.get() || 60 } : {}; } };
   };
-  const back = part('b', 'Back'), lr = part('lr', 'Left/Right'), num = (n, max, v) => el('input', { id: id + '-' + n, type: 'number', inputmode: 'numeric', min: 1, max, step: 1, value: v ?? '' });
-  const fh = num('fh', 300, k?.fh), ft = num('ft', 3600, k?.ft), fx = el('input', { type: 'checkbox', id: id + '-fx', checked: !!k?.fx && !k?.fh && !k?.ft });
-  // Numbers for Front mean it was measured, and the other way round
-  for (const b of [fh, ft]) b.addEventListener('input', () => { if (b.value) fx.checked = false; });
-  fx.addEventListener('change', () => { if (fx.checked) fh.value = ft.value = ''; });
-  const front = el('fieldset', {}, el('legend', {}, 'Front'), el('div', { class: 'sets' }, el('div', {}, el('label', { for: fh.id }, 'Height (cm)'), fh), el('div', {}, el('label', { for: ft.id }, 'Time (s)'), ft), el('label', { class: 'check', style: 'margin:0 0 12px' }, fx, 'Done, not measured')));
-  const whole = n => Math.round(+n.value) > 0 ? Math.round(+n.value) : null;
+  const back = part('b', 'Back'), lr = part('lr', 'Left/Right');
+  // Front: not measured, or measured with its height, its distance from the support to the toes, and its time
+  const was = !!(k?.fh || k?.fd || k?.ft), sw = choices('Front', [0, 1], was ? 1 : 0, 'steps sw');
+  sw.box.querySelectorAll('span').forEach((s, n) => { s.textContent = n ? 'Measured' : 'Not measured'; });
+  const fh = choices('Front, height in cm', HEIGHT, k?.fh || null, 'steps'), fd = choices('Front, distance to the toes in cm', AWAY, k?.fd || null, 'steps'), ft = choices('Front, time in seconds', FRONT, k?.ft || null, 'steps');
+  const rows = el('div', { hidden: !was }, line('Height (cm)', fh.box), line('Distance (cm)', fd.box), line('Time (s)', ft.box));
+  sw.box.addEventListener('change', () => { rows.hidden = !sw.get(); });
+  const front = el('section', { class: 'nfront', id: id + '-f' }, el('div', { class: 'nhead' }, el('h3', {}, 'Front'), sw.box), rows);
   return {
-    node: [back.node, front, lr.node], focus: () => back.first().focus(),
-    get: () => { const k = { ...back.get(), ...(whole(fh) || whole(ft) ? { fh: whole(fh), ft: whole(ft) } : fx.checked ? { fx: 1 } : {}), ...lr.get() }; for (const n in k) if (k[n] == null) delete k[n]; return Object.keys(k).length ? k : null; },
+    node: [el('div', { class: 'neckform' }, el('div', { class: 'nsides' }, back.node, lr.node), front)], focus: () => back.first().focus(),
+    get: () => {
+      const f = sw.get() && { fh: fh.get(), fd: fd.get(), ft: ft.get() }, k = { ...back.get(), ...(f && (f.fh || f.fd || f.ft) ? f : { fx: 1 }), ...lr.get() };
+      for (const n in k) if (k[n] == null) delete k[n];
+      // Front alone, not measured, is the same as a session without numbers
+      return Object.keys(k).some(n => n !== 'fx') ? k : null;
+    },
   };
 }
 function variantPicker(id, x, current, onchange) {
@@ -927,7 +960,7 @@ function entryForm({ n, x }, id, e, recent) {
   const about = e ? e.around && fix && 'Estimated from the start of the cycle. Change it if you remember the real day.' : back && date.value !== today() && 'The day you started this. Change it if it’s wrong.';
   form.append(...[
     fix ? el('h2', { style: 'margin:0' }, 'Edit this entry') : null,
-    isNeck ? [...neck.node, fix ? null : el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'Filled in from last time. Change only what was different. Remove every band from a row you left out.')] : isDone ? el('div', {}, el('label', { for: 'routine' }, 'Routine'), routine, fix ? null : el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The same as last time. Change it only if you did something different.')) : el('fieldset', {}, el('legend', {}, Core.isSecs(x, current) ? 'Sets, in seconds' : 'Sets'), sets.row, info),
+    isNeck ? [...neck.node, fix ? null : el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'Filled in from last time. Change only what was different. To leave Back or Left/Right out, remove all its bands with −.')] : isDone ? el('div', {}, el('label', { for: 'routine' }, 'Routine'), routine, fix ? null : el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The same as last time. Change it only if you did something different.')) : el('fieldset', {}, el('legend', {}, Core.isSecs(x, current) ? 'Sets, in seconds' : 'Sets'), sets.row, info),
     el('div', { class: 'two' }, isDone ? null : variant.node, el('div', {}, el('label', { for: 'date' }, 'Day'), date, about ? el('p', { class: 'small soft', style: 'margin-top:4px' }, about) : null)),
     chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
     el('div', { class: 'actions' }, el('button', { class: 'primary' }, fix ? 'Save changes' : 'Save'),
@@ -985,7 +1018,7 @@ function edit(c, x, old, back) {
     el('div', {}, el('h2', { style: 'margin:0' }, x.name), el('p', { class: 'soft small' }, undated ? 'No date in your spreadsheet' : `Cycle started ${fmt(c.d)}`)),
     alt ? el('div', { class: 'flag' }, el('p', { style: 'margin-bottom:8px' }, `⚠ Two devices saved this. ${e.by}: ${cellText(x, e)}, ${c ? fmt(e.d) : 'No date'}. ${alt.by}: ${cellText(x, alt)}, ${c ? fmt(alt.d) : 'No date'}.`),
       el('div', { class: 'actions' }, button(`Use ${e.by}`, () => finish({ ...e }, 'Choice saved.')), button(`Use ${alt.by}`, () => finish({ ...alt }, 'Choice saved.')))) : null,
-    isNeck ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), ...neck.node, el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'With no bands and nothing for Front, it counts as done, not measured.')] : isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, Core.isSecs(x, e?.v || usualVariant(x)) ? 'Sets, in seconds' : 'Sets'), sets.row), variant.node],
+    isNeck ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), ...neck.node, el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'With no bands and Front not measured, it counts as done, not measured.')] : isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, Core.isSecs(x, e?.v || usualVariant(x)) ? 'Sets, in seconds' : 'Sets'), sets.row), variant.node],
     date ? el('div', {}, el('label', { for: 'ed' }, 'Day'), date, e?.around ? el('p', { class: 'small soft', style: 'margin-top:4px' }, 'Estimated from the start of the cycle. Change it if you remember the real day.') : null) : null,
     chips.node, el('div', {}, el('label', { for: 'en' }, 'Note'), note),
     e?.x ? el('p', { class: 'small soft' }, 'Original Excel text: ' + e.x) : null, msg,
@@ -1066,7 +1099,7 @@ function progressView() {
       pts.length ? table(['Date', 'Sets', 'Variant', what, 'Note'], pts.slice().reverse().map(p => [when(p), setsText(x, p), p.v, p.y, extra(p)])) : null)];
 }
 
-// Neck: a ladder graph for Back and Left/Right, and a graph of Front's time for each height (David, 18 Dec 2026)
+// Neck: a ladder graph for Back and Left/Right, and a graph of Front's time for each height and distance (David, 18 Dec 2026)
 function neckView(x, can, gone) {
   const byDay = (a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0, all = Core.entries(M, x.key).filter(e => e.d && e.done).sort(byDay);
   const from = P.days ? ms(today()) - P.days * DAY : null, pts = all.filter(e => !from || ms(e.d) >= from);
@@ -1082,15 +1115,16 @@ function neckView(x, can, gone) {
     const best = list.reduce((a, e) => Core.rung(e.k[n], e.k[n + 't']) > Core.rung(a.k[n], a.k[n + 't']) ? e : a);
     return tile(name + ', latest', said(last.k[n], last.k[n + 't']), [k ? 'at this level since ' + when(list[k]) : 'since ' + when(list[0]), best !== last && Core.rung(best.k[n], best.k[n + 't']) > Core.rung(last.k[n], last.k[n + 't']) ? 'best ' + said(best.k[n], best.k[n + 't']) : ''].filter(Boolean).join(' · '));
   };
-  // Front: one line for each height, the lowest (hardest) in the strongest colour
-  const fronts = pts.filter(e => e.k?.ft), heights = [...new Set(fronts.map(e => e.k.fh || 0))].sort((a, b) => (a || 999) - (b || 999));
-  const fseries = heights.map((h, k) => ({ name: h ? h + ' cm' : 'Height not given', c: k < 3 ? `var(--s${k + 1})` : 'var(--other)', tag: true, pts: fronts.filter(e => (e.k.fh || 0) === h).map(e => ({ d: e.d, around: e.around, y: e.k.ft, text: Core.neckText({ fh: e.k.fh, ft: e.k.ft }).replace('Front: ', '') })) }));
-  const lastFront = all.filter(e => e.k?.fh || e.k?.ft).at(-1);
+  // Front: one line for each height and distance. Lower and further are harder, so the hardest come first, in the strongest colours.
+  const fronts = pts.filter(e => e.k?.ft), pair = e => [e.k.fh || 0, e.k.fd || 0], said2 = ([h, d]) => [h ? h + ' cm high' : 'Height not given', d && d + ' cm away'].filter(Boolean).join(', ');
+  const pairs = [...new Map(fronts.map(e => [pair(e).join(), pair(e)])).values()].sort((a, b) => (a[0] || 999) - (b[0] || 999) || b[1] - a[1]);
+  const fseries = pairs.map((p, k) => ({ name: said2(p), c: k < 3 ? `var(--s${k + 1})` : 'var(--other)', tag: true, pts: fronts.filter(e => pair(e).join() === p.join()).map(e => ({ d: e.d, around: e.around, y: e.k.ft, text: Core.neckText({ fh: e.k.fh, fd: e.k.fd, ft: e.k.ft }).replace('Front: ', '') })) }));
+  const lastFront = all.filter(e => e.k?.fh || e.k?.fd || e.k?.ft).at(-1);
   const marks = pts.filter(e => !e.k || !SIDES.some(([n]) => e.k[n]?.length));
   return [button('‹ All exercises', () => { P.open = false; render(); scrollTo(0, 0); }, { class: 'link backl' }), el('h1', {}, 'Progress'),
     el('div', { class: 'filters' }, pick('pi', 'Exercise', [...can.map(x => [x.key, x.name]), { group: 'Archived', items: gone.map(x => [x.key, x.name]) }], P.x, v => { P.x = v; P.v = 'all'; }), pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; })),
     el('div', { class: 'card' },
-      explained('neck', el('div', { class: 'tiles' }, SIDES.map(now), lastFront ? tile('Front, latest', Core.neckText({ fh: lastFront.k.fh, ft: lastFront.k.ft }).replace('Front: ', ''), when(lastFront)) : null),
+      explained('neck', el('div', { class: 'tiles' }, SIDES.map(now), lastFront ? tile('Front, latest', Core.neckText({ fh: lastFront.k.fh, fd: lastFront.k.fd, ft: lastFront.k.ft }).replace('Front: ', ''), when(lastFront)) : null),
         'Each shaded row is one band setting: the total of the bands, named after the bands you used most for it. Inside a row, a higher point means a longer hold, from 50 s at the bottom to 70 s at the top. Moving up a band moves the line into the next row.',
         'Band levels 1 to 5 are not evenly spaced in real force, so the total is a guide to difficulty, not a weight.',
         marks.length && 'The small ticks along the bottom are sessions without band numbers, such as “Done, not measured”.',
@@ -1100,9 +1134,9 @@ function neckView(x, can, gone) {
         : el('p', { class: 'soft' }, all.length ? 'No sessions with bands in this period. Try a longer one.' : 'No sessions with a date yet.'),
       pts.length ? table(['Date', 'Back', 'Front', 'Left/Right', 'Note'], pts.slice().reverse().map(e => { const r = Object.fromEntries(Core.neckRows(e.k)); return [when(e), r.Back || (e.k ? '' : 'Not measured'), r.Front || '', r['Left/Right'] || '', extra(e)]; })) : null),
     el('div', { class: 'card', style: 'margin-top:20px' },
-      explained('front', el('h2', {}, 'Front'), 'Higher means held longer. A lower support is harder, so each height has its own line, and times at different heights are never joined.'),
-      fseries.length ? [el('div', { class: 'legend' }, fseries.map(s => el('span', {}, el('i', { style: 'background:' + s.c }), s.name))), neckChart({ series: fseries, unit: 'Secs', from, label: 'Front: seconds held over time, one line for each height.' })]
-        : el('p', { class: 'soft' }, 'No measured Front sessions yet. When you enter a time for Front, its graph appears here.'))];
+      explained('front', el('h2', {}, 'Front'), 'Higher means held longer. A lower support, or feet further from it, is harder, so each height and distance has its own line, and times from different lines are never joined.'),
+      fseries.length ? [el('div', { class: 'legend' }, fseries.map(s => el('span', {}, el('i', { style: 'background:' + s.c }), s.name))), neckChart({ series: fseries, unit: 'Secs', from, label: 'Front: seconds held over time, one line for each height and distance.' })]
+        : el('p', { class: 'soft' }, 'No measured Front sessions yet. When you choose a time for Front, its graph appears here.'))];
 }
 
 /* ---------- Weight ---------- */
