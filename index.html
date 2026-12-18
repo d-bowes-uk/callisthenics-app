@@ -69,9 +69,10 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-weight:600;padding:
 .tools{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex:1 1 9rem;min-width:0;margin-left:auto}
 .undo{margin:4px 0;min-width:0;max-width:17rem;padding:4px 12px;line-height:1.25;text-align:left}.undo b,.undo small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.undo b{font-size:.875rem}.undo small{font-size:.75rem;color:var(--ink2)}
 .gear{flex:none;border:0;background:none;padding:8px;display:flex;color:var(--ink2)}.gear:hover{color:var(--ink)}.gear svg{width:24px;height:24px}
-.seg{display:flex;gap:8px;flex-wrap:wrap}.seg label{font-weight:400;margin:0;border:1px solid var(--axis);border-radius:8px;padding:8px 14px;cursor:pointer}.seg label:has(:checked){border-color:var(--s1);background:var(--wash);font-weight:600}.seg input{accent-color:var(--btn);margin:0 8px 0 0}
+/* Choices: light blue, the chosen one dark blue (David, 18 Dec 2026, as on the neck screen) */
+.seg{display:flex;gap:8px;flex-wrap:wrap}.seg label{position:relative;font-weight:400;margin:0;border:1px solid color-mix(in srgb,var(--s1) 35%,var(--card));background:var(--wash);border-radius:8px;padding:8px 14px;cursor:pointer}.seg label:hover{border-color:var(--s1)}.seg label:has(:checked){border-color:var(--btn);background:var(--btn);color:#fff;font-weight:600}.seg label:has(:focus-visible){outline:3px solid var(--s1);outline-offset:2px}.seg input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
 .chips{display:flex;gap:8px;flex-wrap:wrap}.chips button{border-radius:99px;padding:5px 14px;font-size:.9rem}
-.chips button[aria-pressed=true]{background:var(--wash);border-color:var(--s1);font-weight:600}
+.chips button{background:var(--wash);border-color:color-mix(in srgb,var(--s1) 35%,var(--card))}.chips button:hover{border-color:var(--s1)}.chips button[aria-pressed=true]{background:var(--btn);border-color:var(--btn);color:#fff;font-weight:600}
 .last{list-style:none;margin:0;padding:0}.last li{padding:10px 0;border-top:1px solid var(--line)}.last li:first-child{border:0;padding-top:0}.last b{font-size:1.1rem}
 .where{padding:14px 16px;border:1px solid var(--line,#ccc);border-radius:10px;display:grid;gap:10px}
 .where p{margin:0}
@@ -155,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.2';
+const VERSION='4.3';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
