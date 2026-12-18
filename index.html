@@ -139,16 +139,18 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.0';
+const VERSION='4.1';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
      x|push-ups        an exercise: name, o (order), kind (reps, secs or done), arch, vh (variants hidden from the list)
-     e|163|push-ups    one exercise in one cycle: d (day), s (sets), v (variant), g (tags), n (note), skip, done, r (routine)
+     e|163|push-ups    one exercise in one cycle: d (day), s (sets), v (variant), g (tags), n (note), skip, done, r (routine), k (neck, below)
      o|bicep-push-ups|001   an old entry without a date, from the spreadsheet's archive tab
      c|163             a cycle from the spreadsheet: d (start), e (1 = no date in the spreadsheet), n (comment)
      w|2026-12-16      a weigh-in: kg
      s|tags            the quick tags, in order: list. Without this record, the app's own list is used
+   An exercise of kind neck keeps each session in k: b and lr are the bands (each 1 to 5) for Back and for Left/Right, bt and lrt their
+   seconds, fh and ft the height (cm) and seconds of Front, fx 1 when Front was done but not measured. A done entry without k was not measured.
    The newest record for an id wins. del marks something removed.
    p is the newest time the author had seen for that id, so two devices changing the same thing unseen can be noticed. */
 const Core = (() => {
@@ -265,6 +267,18 @@ const Core = (() => {
     return { line, n: use.length, first: use[0].d, last: use.at(-1).d };
   }
 
+  /* Neck sessions. A row with no bands, or Front with nothing, was left out. */
+  const neckRows = k => [['Back', k?.b?.length ? `${k.b.join('+')}, ${k.bt || 60} s` : ''],
+    ['Front', k?.fh || k?.ft ? [k.fh && k.fh + ' cm', k.ft && k.ft + ' s'].filter(Boolean).join(', ') : k?.fx ? 'Not measured' : ''],
+    ['Left/Right', k?.lr?.length ? `${k.lr.join('+')}, ${k.lrt || 60} s` : '']].filter(r => r[1]);
+  const SHORT = { Back: 'B', Front: 'F', 'Left/Right': 'L/R' };
+  const neckText = (k, short) => {
+    const rows = neckRows(k); if (!rows.length) return 'Not measured';
+    return rows.map(([n, t]) => short ? SHORT[n] + ' ' + (t === 'Not measured' ? '✓' : (' ' + t).replace(', 60 s', '').replace(/,? (\d+) (s|cm)/g, ' $1$2').trim()) : `${n}: ${t === 'Not measured' ? 'not measured' : t}`).join(' · ');
+  };
+  // The height of a point on the ladder graph: one row for each total of bands, and inside the row 50 s at the bottom up to 70 s
+  const rung = (bands, secs) => sum(bands) + Math.min(20, Math.max(0, (secs || 60) - 50)) / 25;
+
   // Sessions in each week (key: the Monday, in ms) and in each year. A week counts for the year that has most of its days. Skipped exercises and undated cycles do not count.
   const monday = t => t - ((t / DAY + 3) % 7) * DAY, weekYear = w => new Date(w + 3 * DAY).getUTCFullYear();
   function sessions(m) {
@@ -304,7 +318,7 @@ const Core = (() => {
     return Array.from({ length: n + 1 }, (_, k) => { const t = start + Math.round((last - start) / DAY * k / n) * DAY; return [t, at(t)]; });
   }
 
-  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, restore, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, curve, smooth };
+  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, restore, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, curve, smooth, neckRows, neckText, rung };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -517,9 +531,9 @@ function chart({points,groups,proj,trend,stairs,lead,zero,unit,breakDays=BREAK,f
   };
   let w=0;new ResizeObserver(()=>{if(box.clientWidth&&box.clientWidth!==w){w=box.clientWidth;draw();}}).observe(box);return box;
 }
-// A small line for the overview: the variant of now in blue, the others in grey. The bottom is 0.
-function spark(points,x0,now){
-  const W=240,H=64,x1=ms(today()),X=t=>3+(t-x0)/(x1-x0||1)*(W-8),top=Math.max(1,...points.map(p=>p.y)),Y=v=>H-4-v/top*(H-10),s=svg('svg',{viewBox:`0 0 ${W} ${H}`,preserveAspectRatio:'none','aria-hidden':'true'});
+// A small line for the overview: the variant of now in blue, the others in grey. The bottom is lo, 0 unless given.
+function spark(points,x0,now,lo=0){
+  const W=240,H=64,x1=ms(today()),X=t=>3+(t-x0)/(x1-x0||1)*(W-8),top=Math.max(lo+1,...points.map(p=>p.y)),Y=v=>H-4-(v-lo)/(top-lo)*(H-10),s=svg('svg',{viewBox:`0 0 ${W} ${H}`,preserveAspectRatio:'none','aria-hidden':'true'});
   s.append(svg('line',{x1:0,x2:W,y1:H-1,y2:H-1,stroke:'var(--line)','vector-effect':'non-scaling-stroke'}));
   // A break (BREAK days or more) is shaded light grey, as in the big charts, but without its label
   for(let k=1;k<points.length;k++){const t0=ms(points[k-1].d),t1=ms(points[k].d),a=X(t0)+2,b=X(t1)-2;if((t1-t0)/DAY>=BREAK&&b-a>3)s.append(svg('rect',{class:'gap',x:a,y:0,width:b-a,height:H-1,fill:'var(--axis)',opacity:.18}));}
@@ -541,6 +555,34 @@ function calendar({weeks,years}){
       for(let w=Math.max(j,first);yearOf(w)===y&&w<=now;w+=7*DAY){const n=weeks[w]||0,x=L+(w-j)/DAY/7*cw,q=svg('rect',{x,y:top,width:cw-gap,height:h,rx:big?3:1,fill:shade(n)});
         q.addEventListener('pointerenter',()=>{tip.replaceChildren(el('b',{},n?`${n} session${n>1?'s':''}`:'No training'),el('div',{class:'soft'},'Week of '+day(w,{day:'numeric',month:'short',year:'numeric'})));tip.hidden=false;tip.style.left=Math.min(Math.max(0,x-60),box.clientWidth-tip.offsetWidth)+'px';tip.style.top=top-tip.offsetHeight-6+'px';});s.append(q);}});
     s.addEventListener('pointerleave',()=>{tip.hidden=true;});box.replaceChildren(s,tip);
+  };
+  let w=0;new ResizeObserver(()=>{if(box.clientWidth&&box.clientWidth!==w){w=box.clientWidth;draw();}}).observe(box);return box;
+}
+
+/* The neck charts (David, 18 Dec 2026). series: [{ name, c, pts: [{ d, y, text }] }], one line each.
+   rows makes the ladder graph: [[total, label]], one shaded row per total of bands. Inside a row a point rises from 50 s (bottom) to 70 s (top).
+   Without rows the values are plain numbers, such as seconds. marks: sessions with no numbers, as small ticks along the bottom. */
+function neckChart({series,rows,marks=[],unit='',from,label}){
+  const box=el('div',{class:'plot'}),pts=series.flatMap(s=>s.pts),xs=[...pts,...marks].map(p=>ms(p.d)).sort((a,b)=>a-b);
+  const draw=()=>{
+    const W=Math.max(300,box.clientWidth),L=rows?70:44,R=rows?44:30,T=26,B=28,H=rows?Math.max(220,T+B+Math.min(70,Math.max(40,300/rows.length))*rows.length):W<600?240:300;
+    const x0=from??xs[0],x1=xs.at(-1)+DAY,X=t=>L+(t-x0)/(x1-x0||1)*(W-L-R),ticks=rows?null:nice(0,Math.max(...pts.map(p=>p.y))),lo=rows?rows[0][0]:ticks[0],hi=rows?rows.at(-1)[0]+1:ticks.at(-1),Y=v=>H-B-(v-lo)/(hi-lo)*(H-T-B);
+    const g=svg('svg',{viewBox:`0 0 ${W} ${H}`,height:H,role:'img','aria-label':label});
+    if(rows)rows.forEach(([v,text],k)=>{        // 50 s and 70 s are marked on the top row only, to keep it calm
+      g.append(svg('rect',{x:L,y:Y(v+1),width:W-L-R,height:Y(v)-Y(v+1),fill:k%2?'var(--card)':'var(--line)',opacity:k%2?1:.55}),svg('text',{x:L-8,y:(Y(v)+Y(v+1))/2+5,'text-anchor':'end',style:'fill:var(--ink);font-weight:600'},text));
+      if(k===rows.length-1&&Y(v)-Y(v+1)>=34)for(const s of[50,70])g.append(svg('text',{x:W-R+6,y:Y(Core.rung([v],s))+(s===50?-2:10),style:'font-size:.75rem'},s+' s'));});
+    else{ticks.forEach((t,k)=>g.append(svg('line',{x1:L,x2:W-R,y1:Y(t),y2:Y(t),stroke:k?'var(--line)':'var(--axis)'}),svg('text',{x:L-8,y:Y(t)+4,'text-anchor':'end'},t)));g.append(svg('text',{x:L-8,y:12,'text-anchor':'end'},unit));}
+    const span=(x1-x0)/DAY,step=span>1500?12:span>600?6:span>280?3:span>120?2:1;let last=-99;
+    for(let y=new Date(x0).getUTCFullYear(),m=0;Date.UTC(y,m)<=x1;m+=step){const t=Date.UTC(y,m),px=X(t);if(t<x0||px-last<48||px>W-R)continue;last=px;g.append(svg('text',{x:px,y:H-8,'text-anchor':'middle'},day(t,step===12?{year:'numeric'}:{month:'short',year:'2-digit'})));}
+    for(let k=1;k<xs.length;k++){const gap=(xs[k]-xs[k-1])/DAY,a=X(xs[k-1])+5,b=X(xs[k])-5;if(gap>=BREAK&&b-a>16){g.append(svg('rect',{class:'gap',x:a,y:T,width:b-a,height:H-T-B,fill:'var(--axis)',opacity:.18}));if(b-a>34)g.append(svg('text',{x:(a+b)/2,y:T-8,'text-anchor':'middle'},`${Math.round(gap/7)} wk gap`));}}
+    // A line stops at a break, as in the other charts
+    const many=pts.length>60||W<600;
+    for(const s of series){let d='',prev=null;for(const p of s.pts){const t=ms(p.d);d+=(prev!=null&&(t-prev)/DAY<BREAK?'L':'M')+X(t)+','+Y(p.y);prev=t;}
+      g.append(svg('path',{d,fill:'none',stroke:s.c,'stroke-width':LINE,'stroke-linejoin':'round','stroke-linecap':'round'}));
+      for(const p of s.pts){const c=svg('circle',{cx:X(ms(p.d)),cy:Y(p.y),r:many?2.5:4,fill:s.c,stroke:'var(--card)','stroke-width':many?1:2});c.append(svg('title',{},`${s.name}: ${p.text}, ${(p.around?'around ':'')+fmt(p.d)}`));g.append(c);}
+      if(s.tag){const p=s.pts[0];g.append(svg('text',{x:X(ms(p.d)),y:Y(p.y)+18,style:`fill:${s.c};font-weight:600`},s.name));}}
+    for(const p of marks){const m=svg('line',{x1:X(ms(p.d)),x2:X(ms(p.d)),y1:H-B-7,y2:H-B,stroke:'var(--ink2)','stroke-width':1.5});m.append(svg('title',{},`Not measured, ${fmt(p.d)}`));g.append(m);}
+    box.replaceChildren(g);
   };
   let w=0;new ResizeObserver(()=>{if(box.clientWidth&&box.clientWidth!==w){w=box.clientWidth;draw();}}).observe(box);return box;
 }
@@ -579,7 +621,9 @@ const byColour = x => { const now = nowVariant(x), all = variants(x); return [no
 const colour = (x, v) => { const k = byColour(x).indexOf(v); return k >= 0 && k < 3 ? `var(--s${k + 1})` : 'var(--other)'; };
 const setsText = (x, e) => e.s.map(n => Core.isSecs(x, e.v) && n >= 120 ? `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` : n).join(', ');
 const extra = e => [...(e.g || []), e.n].filter(Boolean).join(', ');
-const cellText = (x, e) => e.s ? setsText(x, e) : e.done ? 'Done' : e.skip ? 'Skipped' : extra(e) || e.x || '';
+// Exercises without sets: done or skipped, and the neck sessions with their bands
+const ticked = x => x.kind === 'done' || x.kind === 'neck';
+const cellText = (x, e) => e.s ? setsText(x, e) : e.done ? (x.kind === 'neck' ? Core.neckText(e.k, true) : 'Done') : e.skip ? 'Skipped' : extra(e) || e.x || '';
 
 // The message bar. With Undo it counts down, for as long as Settings says, and waits while the mouse or the keyboard is on it.
 function toast(text, undo, stay) {
@@ -683,6 +727,37 @@ function setBoxes(id, onchange) {
     last: a => { faint = a || []; if (boxes().every(b => b.value === '')) fill(faint.length || 3); else boxes().forEach((b, k) => { b.placeholder = faint[k] ?? ''; }); },
   };
 }
+/* ---------- Neck: bands and time for Back and Left/Right, height and time for Front ---------- */
+const BANDS = [['', '–'], ...[1, 2, 3, 4, 5].map(n => [n, n])], HOLD = [50, 55, 60, 65, 70];
+// Key order is fixed, so two sessions with the same numbers read the same
+const neckKey = k => JSON.stringify(k ? ['b', 'bt', 'fh', 'ft', 'fx', 'lr', 'lrt'].map(n => k[n] ?? null) : null);
+function neckBoxes(id, k) {
+  const part = (key, name) => {
+    const row = el('div', { class: 'sets' }), boxes = () => [...row.querySelectorAll('select.band')];
+    const time = el('select', { id: `${id}-${key}t` }, HOLD.map(s => option(k?.[key + 't'] || 60, [s, s + ' s'])));
+    const add = (v, focus) => {
+      const n = boxes().length + 1, s = el('select', { id: `${id}-${key}${n}`, class: 'band', 'aria-label': `${name}, band ${n}` }, BANDS.map(o => option(v ?? '', o)));
+      row.insertBefore(el('div', {}, el('label', { for: s.id }, 'Band ' + n), s), row.querySelector('.setbtn')); if (focus) s.focus();
+    };
+    row.append(button('+ Band', ev => { add('', true); ev.target.dispatchEvent(new Event('input', { bubbles: true })); }, { class: 'setbtn', 'aria-label': `Add a band to ${name}`, title: 'Add a band' }),
+      button('− Band', ev => { const b = boxes(); if (b.length) { b.at(-1).parentElement.remove(); ev.target.dispatchEvent(new Event('input', { bubbles: true })); } }, { class: 'setbtn', 'aria-label': `Remove the last band from ${name}`, title: 'Remove the last band' }),
+      el('div', { class: 'hold' }, el('label', { for: time.id }, 'Time'), time));
+    (k ? k[key] || [] : ['', '']).forEach(v => add(v));
+    return { node: el('fieldset', {}, el('legend', {}, name), row), first: () => boxes()[0] || row.querySelector('button'),
+      get: () => { const b = boxes().map(s => +s.value).filter(Boolean); return b.length ? { [key]: b, [key + 't']: +time.value } : {}; } };
+  };
+  const back = part('b', 'Back'), lr = part('lr', 'Left/Right'), num = (n, max, v) => el('input', { id: id + '-' + n, type: 'number', inputmode: 'numeric', min: 1, max, step: 1, value: v ?? '' });
+  const fh = num('fh', 300, k?.fh), ft = num('ft', 3600, k?.ft), fx = el('input', { type: 'checkbox', id: id + '-fx', checked: !!k?.fx && !k?.fh && !k?.ft });
+  // Numbers for Front mean it was measured, and the other way round
+  for (const b of [fh, ft]) b.addEventListener('input', () => { if (b.value) fx.checked = false; });
+  fx.addEventListener('change', () => { if (fx.checked) fh.value = ft.value = ''; });
+  const front = el('fieldset', {}, el('legend', {}, 'Front'), el('div', { class: 'sets' }, el('div', {}, el('label', { for: fh.id }, 'Height (cm)'), fh), el('div', {}, el('label', { for: ft.id }, 'Time (s)'), ft), el('label', { class: 'check', style: 'margin:0 0 12px' }, fx, 'Done, not measured')));
+  const whole = n => Math.round(+n.value) > 0 ? Math.round(+n.value) : null;
+  return {
+    node: [back.node, front, lr.node], focus: () => back.first().focus(),
+    get: () => { const k = { ...back.get(), ...(whole(fh) || whole(ft) ? { fh: whole(fh), ft: whole(ft) } : fx.checked ? { fx: 1 } : {}), ...lr.get() }; for (const n in k) if (k[n] == null) delete k[n]; return Object.keys(k).length ? k : null; },
+  };
+}
 function variantPicker(id, x, current, onchange) {
   const list = variants(x).filter(v => !hidden(x, v)); if (current && !list.includes(current)) list.unshift(current); if (!list.length) list.push('Standard');
   const name = el('input', { id: id + '-new', maxlength: 60, placeholder: 'Name of the new variant', 'aria-label': 'Name of the new variant' }), secs = el('input', { type: 'checkbox' });
@@ -760,7 +835,7 @@ const whole = name => name.split(' ').flatMap((w, k) => [k ? ' ' : null, el('spa
 function todayView() {
   const p = Core.spot(M, here);
   if (!p) return [el('h1', {}, 'Today'), el('div', { class: 'card', style: 'margin-top:16px' }, el('p', { style: 'margin-bottom:14px' }, 'Your cycle has no exercises yet.'), button('Add an exercise', () => go('Exercises'), { class: 'primary' }))];
-  const { n, x, c } = p, id = `e|${n}|${x.key}`, e = c?.c[x.key], isDone = x.kind === 'done';
+  const { n, x, c } = p, id = `e|${n}|${x.key}`, e = c?.c[x.key], isDone = ticked(x);
   if (editing && (editing.id !== id || !e)) editing = null;
   const open = M.active.filter(a => !c?.c[a.key]), count = M.active.length - open.length, before = M.cycles.at(-1);
   const recent = Core.entries(M, x.key).reverse().filter(r => (r.s || r.done) && r.cyc !== n).slice(0, 4);
@@ -772,7 +847,7 @@ function todayView() {
     open.length ? null : el('div', { class: 'flag whole' }, el('p', {}, el('b', {}, 'Cycle complete. '), 'You can still look at any exercise above.'), button('Start the next cycle', () => choose(n + 1, M.active[0].key), { class: 'primary' })),
     ...leftovers(e ? null : id, n, open),
     el('div', { class: 'today' }, main,
-      el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, recent.map(r => el('li', {}, el('b', {}, isDone ? 'Done' : setsText(x, r)), el('div', { class: 'small soft' }, [when(r), r.v !== 'Standard' && r.v, extra(r)].filter(Boolean).join(' · '))))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
+      el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, recent.map(r => el('li', {}, el('b', {}, x.kind === 'neck' ? Core.neckText(r.k) : isDone ? 'Done' : setsText(x, r)), el('div', { class: 'small soft' }, [when(r), r.v !== 'Standard' && r.v, extra(r)].filter(Boolean).join(' · '))))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
 }
 // Deletes a saved entry. Undo brings it back, so there is no question first
 async function erase({ n, x }, id, base) {
@@ -786,7 +861,7 @@ function savedCard({ n, x }, id, e, open) {
     el('h2', {}, e.skip ? '– Skipped, ' : el('span', { class: 'ok' }, '✓ Saved, '), when(e)),
     e.skip ? el('p', { class: 'soft' }, 'You skipped this one in this cycle.') : null,
     e.alt ? el('p', { class: 'flag' }, '⚠ Two devices saved different versions of this.') : null,
-    el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n)),
+    el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? x.kind === 'neck' ? e.k ? Core.neckRows(e.k).flatMap(([a, b]) => row(a, b, true)) : row('Neck', 'Done, not measured', true) : row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n)),
     el('div', { class: 'actions' },
       e.alt ? button('Choose a version', () => edit(M.cycles.at(-1), x)) : button(e.skip ? 'Log it after all' : 'Edit', () => { editing = { id }; render(); atBox(); }),
       e.alt || e.skip ? null : button('Delete', () => erase({ n, x }, id, base), { class: 'danger' }),
@@ -794,8 +869,8 @@ function savedCard({ n, x }, id, e, open) {
 }
 // The boxes, for a new entry or for changing e. A new one is kept on this device as it is typed, a change is not.
 function entryForm({ n, x }, id, e, recent) {
-  const isDone = x.kind === 'done', at = { n, key: x.key }, fix = e && !e.skip;
-  if (e && !edited()) editing = { id, name: x.name, base: Store.map.get(id)?.seen, vals: { sets: (e.s || []).map(String), variant: e.v ? [e.v, '', false] : null, tags: e.g || [], note: e.n || '', routine: fix ? e.r || '' : null, date: fix ? e.d : null } };
+  const isNeck = x.kind === 'neck', isDone = ticked(x), at = { n, key: x.key }, fix = e && !e.skip;
+  if (e && !edited()) editing = { id, name: x.name, base: Store.map.get(id)?.seen, vals: { sets: (e.s || []).map(String), variant: e.v ? [e.v, '', false] : null, tags: e.g || [], note: e.n || '', routine: fix ? isNeck ? neckKey(e.k) : e.r || '' : null, neck: fix ? e.k || null : undefined, date: fix ? e.d : null } };
   const base = e ? editing.base : Store.map.get(id)?.seen, back = e ? editing.vals : Store.drafts()[id], current = fix && e.v || usualVariant(x) || 'Standard';
   const prev = v => Core.withSets(M, x.key).filter(r => r.v === v && r.cyc !== n).at(-1);
   const hint = 'The faint numbers are from last time. Press Enter to move to the next set.', info = el('p', { class: 'small soft', role: 'status' });
@@ -809,11 +884,13 @@ function entryForm({ n, x }, id, e, recent) {
   let chosen = back?.date || null, started = back?.day || null, mine = !!back;       // the day picked, and the day typing began
   const date = el('input', { id: 'date', type: 'date', required: true, value: chosen || started || today(), max: today(), onchange: () => { chosen = date.value || null; } });
   const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(r => r.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 1, placeholder: 'Anything you want to remember' }, back?.note || '');
-  const usual = JSON.stringify([variant.get(), recent.find(r => r.r)?.r || '']);
+  // Neck starts from the last session with numbers
+  const lastK = isNeck ? Core.entries(M, x.key).filter(r => r.k && r.cyc !== n).at(-1)?.k || null : null, neck = isNeck ? neckBoxes('nk', back && back.neck !== undefined ? back.neck : lastK) : null;
+  const usual = JSON.stringify([variant.get(), isNeck ? neckKey(lastK) : recent.find(r => r.r)?.r || '']);
   if (back?.variant) variant.set(back.variant);
   sets.last(prev(variant.value())?.s); if (back?.sets?.some(Boolean)) sets.fill(back.sets.length, back.sets); live();
   const status = el('p', { class: 'small soft' }), say = () => { status.textContent = kept ? 'Kept on this device as you type.' : 'This browser can’t keep unfinished entries. Finish this one before you close the app.'; };
-  const typed = () => { const raw = isDone ? [] : sets.raw(); return { sets: raw.some(Boolean) ? raw : [], variant: variant.get(), tags: [...chips.tags], note: note.value, routine: routine.value, date: chosen }; };
+  const typed = () => { const raw = isDone ? [] : sets.raw(); return { sets: raw.some(Boolean) ? raw : [], variant: variant.get(), tags: [...chips.tags], note: note.value, routine: isNeck ? neckKey(neck.get()) : routine.value, ...(isNeck ? { neck: neck.get() } : {}), date: chosen }; };
   const keep = () => {
     if (!form.isConnected) return;
     const d = typed();
@@ -838,6 +915,7 @@ function entryForm({ n, x }, id, e, recent) {
   const save = () => {
     if (!form.reportValidity()) return false;
     const verb = fix ? 'changed' : 'saved', was = e ? { skip: null } : {};
+    if (isNeck) return put({ ...was, done: 1, k: neck.get() }, verb);
     if (isDone) return put({ ...was, done: 1, r: routine.value.trim() }, verb);
     const s = sets.read(); if (!s.length && fix && !e.s) return put({}, verb);          // an old entry with words only
     if (!variant.value()) { variant.focus(); return false; }
@@ -849,13 +927,14 @@ function entryForm({ n, x }, id, e, recent) {
   const about = e ? e.around && fix && 'Estimated from the start of the cycle. Change it if you remember the real day.' : back && date.value !== today() && 'The day you started this. Change it if it’s wrong.';
   form.append(...[
     fix ? el('h2', { style: 'margin:0' }, 'Edit this entry') : null,
-    isDone ? el('div', {}, el('label', { for: 'routine' }, 'Routine'), routine, fix ? null : el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The same as last time. Change it only if you did something different.')) : el('fieldset', {}, el('legend', {}, Core.isSecs(x, current) ? 'Sets, in seconds' : 'Sets'), sets.row, info),
+    isNeck ? [...neck.node, fix ? null : el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'Filled in from last time. Change only what was different. Remove every band from a row you left out.')] : isDone ? el('div', {}, el('label', { for: 'routine' }, 'Routine'), routine, fix ? null : el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The same as last time. Change it only if you did something different.')) : el('fieldset', {}, el('legend', {}, Core.isSecs(x, current) ? 'Sets, in seconds' : 'Sets'), sets.row, info),
     el('div', { class: 'two' }, isDone ? null : variant.node, el('div', {}, el('label', { for: 'date' }, 'Day'), date, about ? el('p', { class: 'small soft', style: 'margin-top:4px' }, about) : null)),
     chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
     el('div', { class: 'actions' }, el('button', { class: 'primary' }, fix ? 'Save changes' : 'Save'),
+      isNeck ? button('Done, not measured', () => put({ ...(e ? { skip: null } : {}), done: 1, k: null }, fix ? 'changed' : 'saved')) : null,
       e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')),
       fix ? button('Delete', () => erase({ n, x }, id, base), { class: 'danger', style: 'margin-left:auto' }) : null),
-    e ? null : status].filter(Boolean));
+    e ? null : status].flat().filter(Boolean));
   return form;
 }
 const when = e => !e.d || e.est ? 'No date' : (e.around ? 'around ' : '') + fmt(e.d);
@@ -885,16 +964,17 @@ function historyView() {
 }
 // Adds or changes an entry. c is its cycle, or null for an old entry without one. back is where Cancel goes, if not just out of the window
 function edit(c, x, old, back) {
-  const e = c ? c.c[x.key] : old, id = c ? `e|${c.n}|${x.key}` : old.id, undated = !c || c.e, base = Store.map.get(id)?.seen, d = $('#dlg'), isDone = x.kind === 'done', msg = el('p', { class: 'alert', role: 'alert' });
+  const e = c ? c.c[x.key] : old, id = c ? `e|${c.n}|${x.key}` : old.id, undated = !c || c.e, base = Store.map.get(id)?.seen, d = $('#dlg'), isDone = ticked(x), isNeck = x.kind === 'neck', msg = el('p', { class: 'alert', role: 'alert' });
   const sets = setBoxes('es', () => { msg.textContent = ''; }), variant = variantPicker('ev', x, e?.v || usualVariant(x)), chips = tagChips(e?.g), note = el('textarea', { id: 'en', rows: 2 }, e?.n || '');
   sets.fill(e?.s?.length || 3, e?.s);
   const date = undated ? null : el('input', { id: 'ed', type: 'date', required: true, value: e?.d || c.d, max: today() }), done = el('input', { type: 'checkbox', checked: !e || !!e.done }), routine = el('input', { id: 'er', value: e?.r || '' });
+  const neck = isNeck ? neckBoxes('enk', e ? e.k : Core.entries(M, x.key).filter(r => r.k).at(-1)?.k) : null;
   const finish = async (rec, text) => { if (await commit([{ ...rec, id, base }, ...(rec.v && rec.v !== e?.v ? unhide(x, rec.v) : [])], text, { label: `${x.name}: ${text[0].toLowerCase()}${text.slice(1, -1)}` })) d.close(); else msg.textContent = 'Not saved.'; };
   const save = ev => {
     ev.preventDefault();
     const s = sets.read(), r = { ...e, d: date ? date.value : e?.d || c?.d || null, n: note.value.trim(), g: [...chips.tags] };
     if (!date || r.d === e?.d) r.around = e ? e.around : 1; else r.around = 0;
-    if (isDone) Object.assign(r, done.checked ? { done: 1, skip: 0, r: routine.value.trim() } : { done: 0, r: '', skip: e && !e.done ? e.skip : 1 });
+    if (isDone) Object.assign(r, done.checked ? { done: 1, skip: 0, ...(isNeck ? { k: neck.get() } : { r: routine.value.trim() }) } : { done: 0, ...(isNeck ? { k: null } : { r: '' }), skip: e && !e.done ? e.skip : 1 });
     else if (s.length) { if (!variant.value()) return variant.focus(); Object.assign(r, { s, v: variant.value(), skip: 0 }); }
     else if (!e || e.s) { msg.textContent = e ? 'Enter at least one set, or delete the entry.' : 'Enter at least one set.'; return sets.focus(); }
     if (!r.skip) r.skip = null; if (!r.done) r.done = null; if (!r.around) r.around = null;
@@ -905,7 +985,7 @@ function edit(c, x, old, back) {
     el('div', {}, el('h2', { style: 'margin:0' }, x.name), el('p', { class: 'soft small' }, undated ? 'No date in your spreadsheet' : `Cycle started ${fmt(c.d)}`)),
     alt ? el('div', { class: 'flag' }, el('p', { style: 'margin-bottom:8px' }, `⚠ Two devices saved this. ${e.by}: ${cellText(x, e)}, ${c ? fmt(e.d) : 'No date'}. ${alt.by}: ${cellText(x, alt)}, ${c ? fmt(alt.d) : 'No date'}.`),
       el('div', { class: 'actions' }, button(`Use ${e.by}`, () => finish({ ...e }, 'Choice saved.')), button(`Use ${alt.by}`, () => finish({ ...alt }, 'Choice saved.')))) : null,
-    isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, Core.isSecs(x, e?.v || usualVariant(x)) ? 'Sets, in seconds' : 'Sets'), sets.row), variant.node],
+    isNeck ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), ...neck.node, el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'With no bands and nothing for Front, it counts as done, not measured.')] : isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, Core.isSecs(x, e?.v || usualVariant(x)) ? 'Sets, in seconds' : 'Sets'), sets.row), variant.node],
     date ? el('div', {}, el('label', { for: 'ed' }, 'Day'), date, e?.around ? el('p', { class: 'small soft', style: 'margin-top:4px' }, 'Estimated from the start of the cycle. Change it if you remember the real day.') : null) : null,
     chips.node, el('div', {}, el('label', { for: 'en' }, 'Note'), note),
     e?.x ? el('p', { class: 'small soft' }, 'Original Excel text: ' + e.x) : null, msg,
@@ -932,10 +1012,14 @@ const showChart = key => { P.x = key; P.v = 'all'; P.open = true; render(); scro
 function overview() {
   const list = x => Core.entries(M, x.key).filter(e => e.d && !e.est && (e.s || e.done)).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0), lists = M.active.map(x => [x, list(x)]);
   const x0 = P.days ? ms(today()) - P.days * DAY : Math.min(ms(today()) - DAY, ...lists.filter(([, l]) => l.length).map(([, l]) => ms(l[0].d))), best = e => Math.max(...e.s);
-  const gone = M.archived.filter(x => x.kind !== 'done' && Core.withSets(M, x.key).some(e => e.d));
+  const gone = M.archived.filter(x => !ticked(x) && Core.withSets(M, x.key).some(e => e.d));
   const card = ([x, all]) => {
-    const sets = all.filter(e => e.s), last = x.kind === 'done' ? all.at(-1) : sets.at(-1), top = value => el('span', { class: 'top' }, el('b', {}, x.name), el('span', {}, value)), pts = all.filter(e => ms(e.d) >= x0);
-    if (!last) return x.kind !== 'done' && Core.withSets(M, x.key).some(e => e.d) ? button([top(''), el('small', {}, 'Only older entries')], () => showChart(x.key), { class: 'mini' }) : el('div', { class: 'mini' }, top(''), el('small', {}, all.length ? 'No numbers yet' : 'No entries with a date yet'));
+    const sets = all.filter(e => e.s), last = ticked(x) ? all.at(-1) : sets.at(-1), top = value => el('span', { class: 'top' }, el('b', {}, x.name), el('span', {}, value)), pts = all.filter(e => ms(e.d) >= x0);
+    if (!last) return !ticked(x) && Core.withSets(M, x.key).some(e => e.d) ? button([top(''), el('small', {}, 'Only older entries')], () => showChart(x.key), { class: 'mini' }) : el('div', { class: 'mini' }, top(''), el('small', {}, all.length ? 'No numbers yet' : 'No entries with a date yet'));
+    if (x.kind === 'neck') {
+      const k = all.filter(e => e.k).at(-1)?.k, ps = pts.filter(e => e.k).flatMap(e => ['b', 'lr'].filter(n => e.k[n]?.length).map(n => ({ d: e.d, y: Core.rung(e.k[n], e.k[n + 't']), v: n })));
+      return button([top(k?.b ? 'B ' + k.b.join('+') : '✓'), el('small', {}, [k?.lr && 'L/R ' + k.lr.join('+'), 'last done ' + when(last)].filter(Boolean).join(' · ')), spark(ps, x0, 'b', ps.length ? Math.floor(Math.min(...ps.map(p => p.y))) - .3 : 0)], () => showChart(x.key), { class: 'mini', title: 'Last done ' + when(last) });
+    }
     if (x.kind === 'done') return el('div', { class: 'mini', title: 'Last done ' + when(last) }, top('✓'), el('small', {}, 'Last done ' + when(last)), spark(pts.map(p => ({ d: p.d, y: .5, v: p.d })), x0));
     const secs = Core.isSecs(x, last.v), say = n => setsText(x, { s: [n], v: last.v }) + (secs && n < 120 ? ' s' : '');          // reps and seconds never share a line
     return button([top(say(best(last))), el('small', {}, `${last.v} · best ${say(Math.max(...sets.filter(e => e.v === last.v).map(best)))}`), spark(pts.filter(e => e.s && Core.isSecs(x, e.v) === secs).map(e => ({ d: e.d, y: best(e), v: e.v })), x0, last.v)], () => showChart(x.key), { class: 'mini', title: 'Last done ' + when(last) });
@@ -954,10 +1038,11 @@ function training() {
 }
 function progressView() {
   if (!P.open && M.active.length) return overview();
-  const dated = x => Core.withSets(M, x.key).filter(e => e.d), can = M.active.filter(x => x.kind !== 'done'), gone = M.archived.filter(x => x.kind !== 'done' && dated(x).length);
+  const dated = x => Core.withSets(M, x.key).filter(e => e.d), can = M.active.filter(x => x.kind !== 'done'), gone = M.archived.filter(x => x.kind !== 'done' && (x.kind === 'neck' ? Core.entries(M, x.key).some(e => e.d && e.done) : dated(x).length));
   const x = [...can, ...gone].find(x => x.key === P.x) || can.find(x => dated(x).length) || can[0];
   if (!x) return [el('h1', {}, 'Progress'), el('p', { class: 'soft', style: 'margin-top:16px' }, 'Add an exercise first.')];
   if (P.x !== x.key) { P.x = x.key; P.v = 'all'; }
+  if (x.kind === 'neck') return neckView(x, can, gone);
   const vs = Core.byUse(dated(x)), secs = v => Core.isSecs(x, v); if (P.v !== 'all' && !vs.includes(P.v)) P.v = 'all';
   const mixed = vs.some(secs) && !vs.every(secs), one = P.v !== 'all', c1 = v => one && colour(x, v) === 'var(--other)' ? 'var(--s1)' : colour(x, v), nm = v => v === 'Standard' ? 'Standard ' + x.name.toLowerCase() : v;
   const all = dated(x).filter(e => one ? e.v === P.v : !mixed || !secs(e.v)).map(e => ({ ...e, y: P.m === 'best' ? Math.max(...e.s) : sum(e.s), line: c1(e.v) === 'var(--other)' ? REST : e.v })).sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
@@ -979,6 +1064,45 @@ function progressView() {
       pr && pts.length ? el('p', { class: 'small soft', style: 'margin-top:8px' }, line ? `The dashed line continues the trend of your last ${pr.n} entries of this variant (${fmt(pr.first)} to ${fmt(pr.last)}), with changes slowing over time. The shaded area is the likely range. It is a guide, not a promise.` : `No projection here, because ${pr.why}.`) : null,
       !one && mixed ? el('p', { class: 'small soft' }, 'Holds are measured in seconds, so they have their own chart: choose them under Variant.') : null,
       pts.length ? table(['Date', 'Sets', 'Variant', what, 'Note'], pts.slice().reverse().map(p => [when(p), setsText(x, p), p.v, p.y, extra(p)])) : null)];
+}
+
+// Neck: a ladder graph for Back and Left/Right, and a graph of Front's time for each height (David, 18 Dec 2026)
+function neckView(x, can, gone) {
+  const byDay = (a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0, all = Core.entries(M, x.key).filter(e => e.d && e.done).sort(byDay);
+  const from = P.days ? ms(today()) - P.days * DAY : null, pts = all.filter(e => !from || ms(e.d) >= from);
+  const SIDES = [['b', 'Back', 'var(--s1)'], ['lr', 'Left/Right', 'var(--s2)']], said = (b, t) => `${b.join('+')}, ${t || 60} s`;
+  const series = SIDES.map(([n, name, c]) => ({ name, c, pts: pts.filter(e => e.k?.[n]?.length).map(e => ({ d: e.d, around: e.around, y: Core.rung(e.k[n], e.k[n + 't']), text: said(e.k[n], e.k[n + 't']) })) }));
+  // One row for each total of bands, named after the bands used most for it
+  const ys = series.flatMap(s => s.pts.map(p => Math.floor(p.y))), rows = [];
+  if (ys.length) for (let v = Math.min(...ys); v <= Math.max(...ys); v++) { const used = Core.byUse(pts.flatMap(e => SIDES.map(([n]) => e.k?.[n]).filter(b => b?.length && sum(b) === v).map(b => ({ v: b.join('+') })))); rows.push([v, used[0] || String(v)]); }
+  // Now: the latest session, and since when that total of bands has been used without a change
+  const now = ([n, name]) => {
+    const list = all.filter(e => e.k?.[n]?.length); if (!list.length) return null;
+    const last = list.at(-1), total = sum(last.k[n]); let k = list.length - 1; while (k > 0 && sum(list[k - 1].k[n]) === total) k--;
+    const best = list.reduce((a, e) => Core.rung(e.k[n], e.k[n + 't']) > Core.rung(a.k[n], a.k[n + 't']) ? e : a);
+    return tile(name + ', latest', said(last.k[n], last.k[n + 't']), [k ? 'at this level since ' + when(list[k]) : 'since ' + when(list[0]), best !== last && Core.rung(best.k[n], best.k[n + 't']) > Core.rung(last.k[n], last.k[n + 't']) ? 'best ' + said(best.k[n], best.k[n + 't']) : ''].filter(Boolean).join(' · '));
+  };
+  // Front: one line for each height, the lowest (hardest) in the strongest colour
+  const fronts = pts.filter(e => e.k?.ft), heights = [...new Set(fronts.map(e => e.k.fh || 0))].sort((a, b) => (a || 999) - (b || 999));
+  const fseries = heights.map((h, k) => ({ name: h ? h + ' cm' : 'Height not given', c: k < 3 ? `var(--s${k + 1})` : 'var(--other)', tag: true, pts: fronts.filter(e => (e.k.fh || 0) === h).map(e => ({ d: e.d, around: e.around, y: e.k.ft, text: Core.neckText({ fh: e.k.fh, ft: e.k.ft }).replace('Front: ', '') })) }));
+  const lastFront = all.filter(e => e.k?.fh || e.k?.ft).at(-1);
+  const marks = pts.filter(e => !e.k || !SIDES.some(([n]) => e.k[n]?.length));
+  return [button('‹ All exercises', () => { P.open = false; render(); scrollTo(0, 0); }, { class: 'link backl' }), el('h1', {}, 'Progress'),
+    el('div', { class: 'filters' }, pick('pi', 'Exercise', [...can.map(x => [x.key, x.name]), { group: 'Archived', items: gone.map(x => [x.key, x.name]) }], P.x, v => { P.x = v; P.v = 'all'; }), pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; })),
+    el('div', { class: 'card' },
+      explained('neck', el('div', { class: 'tiles' }, SIDES.map(now), lastFront ? tile('Front, latest', Core.neckText({ fh: lastFront.k.fh, ft: lastFront.k.ft }).replace('Front: ', ''), when(lastFront)) : null),
+        'Each shaded row is one band setting: the total of the bands, named after the bands you used most for it. Inside a row, a higher point means a longer hold, from 50 s at the bottom to 70 s at the top. Moving up a band moves the line into the next row.',
+        'Band levels 1 to 5 are not evenly spaced in real force, so the total is a guide to difficulty, not a weight.',
+        marks.length && 'The small ticks along the bottom are sessions without band numbers, such as “Done, not measured”.',
+        pts.some(p => p.est) && 'Entries before February 2022 have no date in your spreadsheet, so they are spaced at an estimated 12 days per cycle.'),
+      el('div', { class: 'legend' }, series.filter(s => s.pts.length).map(s => el('span', {}, el('i', { style: 'background:' + s.c }), s.name))),
+      rows.length ? neckChart({ series, rows, marks, from, label: `Bands and time for Back and Left/Right over time. ${series.map(s => s.pts.length ? `${s.name}, latest ${s.pts.at(-1).text}` : '').filter(Boolean).join('. ')}.` })
+        : el('p', { class: 'soft' }, all.length ? 'No sessions with bands in this period. Try a longer one.' : 'No sessions with a date yet.'),
+      pts.length ? table(['Date', 'Back', 'Front', 'Left/Right', 'Note'], pts.slice().reverse().map(e => { const r = Object.fromEntries(Core.neckRows(e.k)); return [when(e), r.Back || (e.k ? '' : 'Not measured'), r.Front || '', r['Left/Right'] || '', extra(e)]; })) : null),
+    el('div', { class: 'card', style: 'margin-top:20px' },
+      explained('front', el('h2', {}, 'Front'), 'Higher means held longer. A lower support is harder, so each height has its own line, and times at different heights are never joined.'),
+      fseries.length ? [el('div', { class: 'legend' }, fseries.map(s => el('span', {}, el('i', { style: 'background:' + s.c }), s.name))), neckChart({ series: fseries, unit: 'Secs', from, label: 'Front: seconds held over time, one line for each height.' })]
+        : el('p', { class: 'soft' }, 'No measured Front sessions yet. When you enter a time for Front, its graph appears here.'))];
 }
 
 /* ---------- Weight ---------- */
@@ -1011,7 +1135,7 @@ function exercisesView() {
     const list = Core.entries(M, x.key), info = `${list.length} entr${list.length === 1 ? 'y' : 'ies'}`, vs = variants(x).length;
     return el('div', { class: 'row' }, el('div', {}, el('b', {}, x.name), el('div', { class: 'small soft' }, info + (vs > 1 ? ` · ${vs} variants` : ''))), el('div', { class: 'btns' },
       x.arch ? null : [button('↑', () => move(x, -1), { id: 'mvu-' + x.key, disabled: i === 0, 'aria-label': `Move ${x.name} up`, title: 'Move up' }), button('↓', () => move(x, 1), { id: 'mvd-' + x.key, disabled: i === M.active.length - 1, 'aria-label': `Move ${x.name} down`, title: 'Move down' })],
-      button('Entries', () => showEntries(x), { 'aria-label': `Entries of ${x.name}` }), x.kind === 'done' ? null : button('Variants', () => variantsDialog(x), { 'aria-label': `Variants of ${x.name}` }), button('Rename', () => nameDialog(x), { 'aria-label': `Rename ${x.name}` }),
+      button('Entries', () => showEntries(x), { 'aria-label': `Entries of ${x.name}` }), ticked(x) ? null : button('Variants', () => variantsDialog(x), { 'aria-label': `Variants of ${x.name}` }), button('Rename', () => nameDialog(x), { 'aria-label': `Rename ${x.name}` }),
       button(x.arch ? 'Restore' : 'Archive', () => commit([exRecord(x, x.arch ? { arch: null, o: Math.max(0, ...M.active.map(a => a.o)) + 1 } : { arch: 1 })], x.arch ? `${x.name} is back, at the end of your cycle.` : `${x.name} archived. Its history is kept.`), { 'aria-label': `${x.arch ? 'Restore' : 'Archive'} ${x.name}` })));
   };
   return [el('div', { class: 'row', style: 'padding:0 0 16px' }, el('div', {}, el('h1', {}, 'Exercises'), el('p', { class: 'soft' }, 'Archiving takes an exercise out of your cycle and keeps its history.')), button('Add an exercise', () => nameDialog(), { class: 'primary' })),
@@ -1065,7 +1189,7 @@ function variantsDialog(x) {
 }
 function nameDialog(x) {
   const d = $('#dlg'), name = el('input', { id: 'xname', value: x?.name, maxlength: 60, required: true }), msg = el('p', { class: 'alert', role: 'alert' });
-  const kind = el('select', { id: 'xkind' }, [['reps', 'Reps'], ['secs', 'Seconds'], ['done', 'Nothing, just done or skipped']].map(o => option('reps', o)));
+  const kind = el('select', { id: 'xkind' }, [['reps', 'Reps'], ['secs', 'Seconds'], ['neck', 'Neck: bands, time and Front'], ['done', 'Nothing, just done or skipped']].map(o => option('reps', o)));
   const save = async ev => {
     ev.preventDefault(); const n = name.value.trim(); if (!n) return name.focus();
     const same = M.ex.find(a => a !== x && a.name.toLowerCase() === n.toLowerCase());
