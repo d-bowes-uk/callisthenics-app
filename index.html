@@ -73,7 +73,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-weight:600;padding:
 .seg{display:flex;gap:8px;flex-wrap:wrap}.seg label{position:relative;font-weight:400;margin:0;border:1px solid color-mix(in srgb,var(--s1) 35%,var(--card));background:var(--wash);border-radius:8px;padding:8px 14px;cursor:pointer}.seg label:hover{border-color:var(--s1)}.seg label:has(:checked){border-color:var(--btn);background:var(--btn);color:#fff;font-weight:600}.seg label:has(:focus-visible){outline:3px solid var(--s1);outline-offset:2px}.seg input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
 .chips{display:flex;gap:8px;flex-wrap:wrap}.chips button{border-radius:99px;padding:5px 14px;font-size:.9rem}
 .chips button{background:var(--wash);border-color:color-mix(in srgb,var(--s1) 35%,var(--card))}.chips button:hover{border-color:var(--s1)}.chips button[aria-pressed=true]{background:var(--btn);border-color:var(--btn);color:#fff;font-weight:600}
-.last{list-style:none;margin:0;padding:0}.last li{padding:10px 0;border-top:1px solid var(--line)}.last li:first-child{border:0;padding-top:0}.last b{font-size:1.1rem}
+.last{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:auto 1fr;column-gap:14px;font-size:1.05rem;line-height:1.45}.last>li{display:grid;grid-column:1/-1;grid-template-columns:subgrid;align-items:baseline;padding:10px 0;border-top:1px solid var(--line)}.last>li:first-child{border:0;padding-top:0}.last .when{color:var(--ink2);white-space:nowrap}.last ul{margin:0;padding-left:1.1em;list-style:disc}.last ul li::marker{color:var(--ink2)}
 .where{padding:14px 16px;border:1px solid var(--line,#ccc);border-radius:10px;display:grid;gap:10px}
 .where p{margin:0}
 .where code{font:inherit;font-weight:700;user-select:all}
@@ -136,7 +136,7 @@ button:disabled{opacity:.5;cursor:default}
 .nfront{display:grid;gap:12px;border-top:1px solid var(--line);padding-top:14px}.nfront>div:not(.nhead){display:grid;gap:12px}.nfront>[hidden]{display:none}
 .nhead{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .nrow{display:grid;grid-template-columns:56px minmax(0,1fr);align-items:center;gap:4px}.nfront .nrow{grid-template-columns:104px minmax(0,1fr)}
-.nlab{color:var(--ink2);font-size:.875rem}.nbands{display:grid;gap:10px}.nlast{font-size:1.05rem;line-height:1.45}
+.nlab{color:var(--ink2);font-size:.875rem}.nbands{display:grid;gap:10px}
 .opts{display:flex;min-width:0}.opts label{margin:0;font-weight:400;cursor:pointer;position:relative}
 .opts input{position:absolute;opacity:0;inset:0;margin:0;cursor:pointer}
 .opts span{display:flex;align-items:center;justify-content:center;height:32px;background:var(--wash);border:1px solid color-mix(in srgb,var(--s1) 35%,var(--card));color:var(--ink)}
@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.5';
+const VERSION='4.6';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -763,8 +763,11 @@ function choices(label, vals, v, cls) {
 }
 const line = (text, box) => el('div', { class: 'nrow' }, el('span', { class: 'nlab' }, text), box);
 const changed = ev => ev.target.dispatchEvent(new Event('input', { bubbles: true }));
-// Neck in "Last few times": one line each for Back, Front and Left/Right, in normal weight (David, 18 Dec 2026)
-const neckLines = k => { const rows = Core.neckRows(k); return el('div', { class: 'nlast' }, rows.length ? rows.map(([a, b]) => el('div', {}, `${a}: ${b === 'Not measured' ? 'not measured' : b}`)) : 'Not measured'); };
+// "Last few times": the date in a column on the left, the details as bullets to its right, all in normal weight (David, 18 Dec 2026)
+const shortDay = e => !e.d || e.est ? 'No date' : day(ms(e.d), { day: 'numeric', month: 'short', ...(e.d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) });
+const lastDetails = (x, r) => [...(x.kind === 'neck' ? (rows => rows.length ? rows.map(([a, b]) => `${a}: ${b === 'Not measured' ? 'done, no numbers' : b}`) : ['Done, no numbers'])(Core.neckRows(r.k)) : [ticked(x) ? 'Done' : setsText(x, r)]),
+  r.v !== 'Standard' && r.v, r.g?.join(', '), r.n].filter(Boolean);
+const lastTime = (x, r) => el('li', {}, el('span', { class: 'when' }, shortDay(r)), el('ul', {}, lastDetails(x, r).map(t => el('li', {}, t))));
 function neckBoxes(id, k) {
   const part = (key, name) => {
     const list = el('div', { class: 'nbands' }), bands = [];
@@ -883,7 +886,7 @@ function todayView() {
     open.length ? null : el('div', { class: 'flag whole' }, el('p', {}, el('b', {}, 'Cycle complete. '), 'You can still look at any exercise above.'), button('Start the next cycle', () => choose(n + 1, M.active[0].key), { class: 'primary' })),
     ...leftovers(e ? null : id, n, open),
     el('div', { class: 'today' }, main,
-      el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, (x.kind === 'neck' ? recent.slice(0, 3) : recent).map(r => el('li', {}, x.kind === 'neck' ? neckLines(r.k) : el('b', {}, isDone ? 'Done' : setsText(x, r)), el('div', { class: 'small soft' }, [when(r), r.v !== 'Standard' && r.v, extra(r)].filter(Boolean).join(' · '))))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
+      el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, (x.kind === 'neck' ? recent.slice(0, 3) : recent).map(r => lastTime(x, r))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
 }
 // Deletes a saved entry. Undo brings it back, so there is no question first
 async function erase({ n, x }, id, base) {
