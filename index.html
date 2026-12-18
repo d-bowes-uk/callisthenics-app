@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.3';
+const VERSION='4.4';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -751,7 +751,7 @@ function setBoxes(id, onchange) {
 /* ---------- Neck: bands and time for Back and Left/Right; height, distance and time for Front ---------- */
 // Every value is one click in a row of choices, with its label on the left (David's design, 18 Dec 2026)
 const range = (a, b, step) => Array.from({ length: (b - a) / step + 1 }, (_, i) => a + i * step);
-const HOLD = range(50, 70, 5), HEIGHT = range(70, 130, 5), AWAY = range(100, 200, 10), FRONT = range(60, 120, 5);
+const HOLD = range(50, 70, 5), HEIGHT = range(70, 130, 5), AWAY = range(60, 120, 10), FRONT = range(60, 120, 5);
 // Key order is fixed, so two sessions with the same numbers read the same
 const neckKey = k => JSON.stringify(k ? ['b', 'bt', 'fh', 'ft', 'fx', 'lr', 'lrt', 'fd'].map(n => k[n] ?? null) : null);
 let groups = 0;
