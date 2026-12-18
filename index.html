@@ -139,7 +139,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='3.8';
+const VERSION='3.9';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -525,7 +525,7 @@ function spark(points,x0,now){
   for(let k=1;k<points.length;k++){const t0=ms(points[k-1].d),t1=ms(points[k].d),a=X(t0)+2,b=X(t1)-2;if((t1-t0)/DAY>=BREAK&&b-a>3)s.append(svg('rect',{class:'gap',x:a,y:0,width:b-a,height:H-1,fill:'var(--axis)',opacity:.18}));}
   for(const mine of[false,true]){const runs=[],draw=(d,w)=>d&&s.append(svg('path',{d,fill:'none',stroke:mine?'var(--s1)':'var(--other)','stroke-width':w,'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}));let v,t0;
     for(const p of points){if((p.v===now)!==mine)continue;const t=ms(p.d),at=X(t)+','+Y(p.y);if(v===p.v&&(t-t0)/DAY<=45)runs.at(-1).push(at);else runs.push([at]);v=p.v;t0=t;}
-    draw(runs.filter(r=>r.length>1).map(r=>'M'+r.join('L')).join(''),LINE);draw(runs.filter(r=>r.length===1).map(r=>'M'+r+'h.01').join(''),3);}        // a session on its own is a dot
+    draw(runs.filter(r=>r.length>1).map(r=>'M'+r.join('L')).join(''),LINE);draw(runs.filter(r=>r.length===1).map(r=>'M'+r+'h.01').join(''),2);}        // a session on its own is a dot, 2 px across (David, 18 Dec 2026)
   return s;
 }
 // One square for each week, one row for each year, the newest year first
