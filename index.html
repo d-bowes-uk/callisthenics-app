@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.7';
+const VERSION='4.8';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -307,25 +307,8 @@ const Core = (() => {
     for (const c of m.cycles) if (!c.e) for (const e of Object.values(c.c)) if (e.d && !e.skip) { const w = monday(ms(e.d)), y = weekYear(w); weeks[w] = (weeks[w] || 0) + 1; years[y] = (years[y] || 0) + 1; }
     return { weeks, years };
   }
-  // The general direction of the points ({ d, y }, in order of date), like the trend line in Excel: a polynomial of degree 4.
-  // Each value counts for every day until the next one, so a month with many weigh-ins does not weigh more than a month with one.
-  // Comes back as [time, value] for every step of days, or null when there is too little to go on.
-  function curve(ps, { degree = 4, step = 7, least = 5, span = 90 } = {}) {
-    const ts = ps.map(p => ms(p.d)), a = ts[0], b = ts.at(-1), N = degree + 1;
-    if (ps.length < least || b - a < span * DAY) return null;
-    const at = t => 2 * (t - a) / (b - a) - 1, pow = Array(2 * degree + 1).fill(0), rhs = Array(N).fill(0);
-    ps.forEach((p, k) => { for (let t = ts[k]; t < (ts[k + 1] ?? b + DAY); t += DAY) { let v = 1; const u = at(t); for (let i = 0; i < pow.length; i++, v *= u) { pow[i] += v; if (i < N) rhs[i] += v * p.y; } } });
-    const A = rhs.map((r, i) => [...rhs.map((_, j) => pow[i + j]), r]);
-    for (let i = 0; i < N; i++) {          // solves the equations row by row, the largest first
-      const m = A.reduce((m, row, r) => r >= i && Math.abs(row[i]) > Math.abs(A[m][i]) ? r : m, i); [A[i], A[m]] = [A[m], A[i]];
-      for (let r = 0; r < N; r++) if (r !== i) { const f = A[r][i] / A[i][i]; for (let c = i; c <= N; c++) A[r][c] -= f * A[i][c]; }
-    }
-    const n = Math.ceil((b - a) / DAY / step);
-    return Array.from({ length: n + 1 }, (_, k) => { const t = a + (b - a) * k / n, u = at(t); return [t, A.reduceRight((v, row, i) => v * u + row[N] / row[i], 0)]; });
-  }
-
-  // A smoothed average for a shorter period: at each moment, a straight line fitted to the daily values up to `half` days either side, where nearer days count most.
-  // Each value counts for every day until the next one, as in curve(). It starts at `from` (using the days just before it) and ends at the last weigh-in.
+  // A smoothed average of the weight: at each moment, a straight line fitted to the daily values up to `half` days either side, where nearer days count most.
+  // Each value counts for every day until the next one, so a month with many weigh-ins does not weigh more than a month with one. It starts at `from` (using the days just before it) and ends at the last weigh-in.
   // Comes back as [time, value] every `step` days, or null when there are fewer than 3 weigh-ins to go on.
   function smooth(ps, from, half, { step = 2 } = {}) {
     if (!ps.length) return null;
@@ -339,7 +322,7 @@ const Core = (() => {
     return Array.from({ length: n + 1 }, (_, k) => { const t = start + Math.round((last - start) / DAY * k / n) * DAY; return [t, at(t)]; });
   }
 
-  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, restore, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, curve, smooth, neckRows, neckText, rung };
+  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, restore, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth, neckRows, neckText, rung };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -736,29 +719,38 @@ function setBoxes(id, onchange) {
     const cell = el('div', {}, el('label', { for: id + k }, 'Set ' + k), b);
     row.insertBefore(cell, row.querySelector('.setbtn')); if (focus) b.focus();
   };
+  // One click copies the faint numbers from last time into the boxes (David, 18 Dec 2026)
+  const same = button('Same as last time', () => { fill(faint.length, faint); onchange(); boxes()[0].focus(); }, { class: 'setbtn', title: 'Fill the boxes with last time’s numbers' });
   const fill = (n, vals = []) => {
     row.replaceChildren(
       button('+ Set', () => { add(null, true); onchange(); }, { class: 'setbtn', 'aria-label': 'Add a set', title: 'Add a set' }),
-      button('− Set', () => { const b = boxes(); if (b.length > 1) { b.at(-1).parentElement.remove(); onchange(); } }, { class: 'setbtn', 'aria-label': 'Remove the last set', title: 'Remove the last set' }));
+      button('− Set', () => { const b = boxes(); if (b.length > 1) { b.at(-1).parentElement.remove(); onchange(); } }, { class: 'setbtn', 'aria-label': 'Remove the last set', title: 'Remove the last set' }), same);
+    same.hidden = !faint.length;
     for (let k = 0; k < n; k++) add(vals[k]);
   };
   return {
     row, fill, raw: () => boxes().map(b => b.value), focus: () => boxes()[0].focus(),
     read: () => boxes().filter(b => +b.value > 0).map(b => Math.round(+b.value)),
-    last: a => { faint = a || []; if (boxes().every(b => b.value === '')) fill(faint.length || 3); else boxes().forEach((b, k) => { b.placeholder = faint[k] ?? ''; }); },
+    last: a => { faint = a || []; same.hidden = !faint.length; if (boxes().every(b => b.value === '')) fill(faint.length || 3); else boxes().forEach((b, k) => { b.placeholder = faint[k] ?? ''; }); },
   };
 }
 /* ---------- Neck: bands and time for Back and Left/Right; height, distance and time for Front ---------- */
 // Every value is one click in a row of choices, with its label on the left (David's design, 18 Dec 2026)
 const range = (a, b, step) => Array.from({ length: (b - a) / step + 1 }, (_, i) => a + i * step);
-const HOLD = range(50, 70, 5), HEIGHT = range(70, 130, 5), AWAY = range(60, 120, 10), FRONT = range(60, 120, 5);
+const HOLD = range(50, 70, 5), HEIGHT = range(70, 130, 5), AWAY = range(80, 140, 10), FRONT = range(60, 120, 5);
 // Key order is fixed, so two sessions with the same numbers read the same
 const neckKey = k => JSON.stringify(k ? ['b', 'bt', 'fh', 'ft', 'fx', 'lr', 'lrt', 'fd'].map(n => k[n] ?? null) : null);
 let groups = 0;
 // A row of radio buttons drawn as circles or as a scale. A saved value that is not on the scale is added to it.
-function choices(label, vals, v, cls) {
+// Clicking the chosen value again clears it, like the quick tags (David, 18 Dec 2026), unless keep is set.
+function choices(label, vals, v, cls, keep) {
   const name = 'ch' + ++groups; if (v && !vals.includes(v)) vals = [...vals, v].sort((a, b) => a - b);
   const box = el('div', { class: 'opts ' + cls, role: 'radiogroup', 'aria-label': label }, vals.map(n => el('label', {}, el('input', { type: 'radio', name, value: n, checked: n === v }), el('span', {}, n))));
+  let was = null;          // the value that was chosen when the click began
+  if (!keep) {
+    box.addEventListener('pointerdown', ev => { was = ev.target.closest('label')?.querySelector('input:checked') || null; });
+    box.addEventListener('click', ev => { if (ev.target === was) { was = null; ev.target.checked = false; changed(ev); } });
+  }
   return { box, get: () => +box.querySelector(':checked')?.value || null };
 }
 const line = (text, box) => el('div', { class: 'nrow' }, el('span', { class: 'nlab' }, text), box);
@@ -781,7 +773,7 @@ function neckBoxes(id, k) {
   };
   const back = part('b', 'Back'), lr = part('lr', 'Left/Right');
   // Front: not measured, or measured with its height, its distance from the support to the toes, and its time
-  const was = !!(k?.fh || k?.fd || k?.ft), sw = choices('Front', [0, 1], was ? 1 : 0, 'steps sw');
+  const was = !!(k?.fh || k?.fd || k?.ft), sw = choices('Front', [0, 1], was ? 1 : 0, 'steps sw', true);
   sw.box.querySelectorAll('span').forEach((s, n) => { s.textContent = n ? 'Measured' : 'Not measured'; });
   const fh = choices('Front, height in cm', HEIGHT, k?.fh || null, 'steps'), fd = choices('Front, distance to the toes in cm', AWAY, k?.fd || null, 'steps'), ft = choices('Front, time in seconds', FRONT, k?.ft || null, 'steps');
   const rows = el('div', { hidden: !was }, line('Height (cm)', fh.box), line('Distance (cm)', fd.box), line('Time (s)', ft.box));
@@ -900,7 +892,7 @@ function savedCard({ n, x }, id, e, open) {
     el('h2', {}, e.skip ? '– Skipped, ' : el('span', { class: 'ok' }, '✓ Saved, '), when(e)),
     e.skip ? el('p', { class: 'soft' }, 'You skipped this one in this cycle.') : null,
     e.alt ? el('p', { class: 'flag' }, '⚠ Two devices saved different versions of this.') : null,
-    el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? x.kind === 'neck' ? e.k ? Core.neckRows(e.k).flatMap(([a, b]) => row(a, b, true)) : row('Neck', 'Done, not measured', true) : row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n)),
+    el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? x.kind === 'neck' ? e.k ? Core.neckRows(e.k).flatMap(([a, b]) => row(a, b, true)) : row('Neck', 'Done, no numbers', true) : row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n)),
     el('div', { class: 'actions' },
       e.alt ? button('Choose a version', () => edit(M.cycles.at(-1), x)) : button(e.skip ? 'Log it after all' : 'Edit', () => { editing = { id }; render(); atBox(); }),
       e.alt || e.skip ? null : button('Delete', () => erase({ n, x }, id, base), { class: 'danger' }),
@@ -912,7 +904,7 @@ function entryForm({ n, x }, id, e, recent) {
   if (e && !edited()) editing = { id, name: x.name, base: Store.map.get(id)?.seen, vals: { sets: (e.s || []).map(String), variant: e.v ? [e.v, '', false] : null, tags: e.g || [], note: e.n || '', routine: fix ? isNeck ? neckKey(e.k) : e.r || '' : null, neck: fix ? e.k || null : undefined, date: fix ? e.d : null } };
   const base = e ? editing.base : Store.map.get(id)?.seen, back = e ? editing.vals : Store.drafts()[id], current = fix && e.v || usualVariant(x) || 'Standard';
   const prev = v => Core.withSets(M, x.key).filter(r => r.v === v && r.cyc !== n).at(-1);
-  const hint = 'The faint numbers are from last time. Press Enter to move to the next set.', info = el('p', { class: 'small soft', role: 'status' });
+  const hint = 'The faint numbers are from last time: “Same as last time” fills them in. Press Enter to move to the next set.', info = el('p', { class: 'small soft', role: 'status' });
   const live = () => {
     const s = sets.read(), v = variant.value(), u = Core.isSecs(x, v) ? ' secs' : '', same = prev(v);
     if (!s.length) { info.textContent = same ? hint : 'Press Enter to move to the next set.'; return; }
@@ -970,7 +962,7 @@ function entryForm({ n, x }, id, e, recent) {
     el('div', { class: 'two' }, isDone ? null : variant.node, el('div', {}, el('label', { for: 'date' }, 'Day'), date, about ? el('p', { class: 'small soft', style: 'margin-top:4px' }, about) : null)),
     chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
     el('div', { class: 'actions' }, el('button', { class: 'primary' }, fix ? 'Save changes' : 'Save'),
-      isNeck ? button('Done, not measured', () => put({ ...(e ? { skip: null } : {}), done: 1, k: null }, fix ? 'changed' : 'saved')) : null,
+      isNeck ? button('Done, no numbers', () => put({ ...(e ? { skip: null } : {}), done: 1, k: null }, fix ? 'changed' : 'saved')) : null,
       e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')),
       fix ? button('Delete', () => erase({ n, x }, id, base), { class: 'danger', style: 'margin-left:auto' }) : null),
     e ? null : status].flat().filter(Boolean));
@@ -1024,7 +1016,7 @@ function edit(c, x, old, back) {
     el('div', {}, el('h2', { style: 'margin:0' }, x.name), el('p', { class: 'soft small' }, undated ? 'No date in your spreadsheet' : `Cycle started ${fmt(c.d)}`)),
     alt ? el('div', { class: 'flag' }, el('p', { style: 'margin-bottom:8px' }, `⚠ Two devices saved this. ${e.by}: ${cellText(x, e)}, ${c ? fmt(e.d) : 'No date'}. ${alt.by}: ${cellText(x, alt)}, ${c ? fmt(alt.d) : 'No date'}.`),
       el('div', { class: 'actions' }, button(`Use ${e.by}`, () => finish({ ...e }, 'Choice saved.')), button(`Use ${alt.by}`, () => finish({ ...alt }, 'Choice saved.')))) : null,
-    isNeck ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), ...neck.node, el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'With no bands and Front not measured, it counts as done, not measured.')] : isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, Core.isSecs(x, e?.v || usualVariant(x)) ? 'Sets, in seconds' : 'Sets'), sets.row), variant.node],
+    isNeck ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), ...neck.node, el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'With no bands and Front not measured, it counts as done, no numbers.')] : isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, Core.isSecs(x, e?.v || usualVariant(x)) ? 'Sets, in seconds' : 'Sets'), sets.row), variant.node],
     date ? el('div', {}, el('label', { for: 'ed' }, 'Day'), date, e?.around ? el('p', { class: 'small soft', style: 'margin-top:4px' }, 'Estimated from the start of the cycle. Change it if you remember the real day.') : null) : null,
     chips.node, el('div', {}, el('label', { for: 'en' }, 'Note'), note),
     e?.x ? el('p', { class: 'small soft' }, 'Original Excel text: ' + e.x) : null, msg,
@@ -1133,7 +1125,7 @@ function neckView(x, can, gone) {
       explained('neck', el('div', { class: 'tiles' }, SIDES.map(now), lastFront ? tile('Front, latest', Core.neckText({ fh: lastFront.k.fh, fd: lastFront.k.fd, ft: lastFront.k.ft }).replace('Front: ', ''), when(lastFront)) : null),
         'Each shaded row is one band setting: the total of the bands, named after the bands you used most for it. Inside a row, a higher point means a longer hold, from 50 s at the bottom to 70 s at the top. Moving up a band moves the line into the next row.',
         'Band levels 1 to 5 are not evenly spaced in real force, so the total is a guide to difficulty, not a weight.',
-        marks.length && 'The small ticks along the bottom are sessions without band numbers, such as “Done, not measured”.',
+        marks.length && 'The small ticks along the bottom are sessions without band numbers, such as “Done, no numbers”.',
         pts.some(p => p.est) && 'Entries before February 2022 have no date in your spreadsheet, so they are spaced at an estimated 12 days per cycle.'),
       el('div', { class: 'legend' }, series.filter(s => s.pts.length).map(s => el('span', {}, el('i', { style: 'background:' + s.c }), s.name))),
       rows.length ? neckChart({ series, rows, marks, from, label: `Bands and time for Back and Left/Right over time. ${series.map(s => s.pts.length ? `${s.name}, latest ${s.pts.at(-1).text}` : '').filter(Boolean).join('. ')}.` })
@@ -1149,8 +1141,10 @@ function neckView(x, can, gone) {
 let wd = 0, wEdit = null;        // wEdit: the weigh-in being changed in the form, { d, kg }
 function weightView() {
   const from = wd ? ms(today()) - wd * DAY : null, all = M.weight.map(w => ({ d: w.d, y: w.kg, line: 'w' })), pts = all.filter(p => !from || ms(p.d) >= from), last = M.weight.at(-1);
-  // Everything: one curve through all weigh-ins. A shorter period: a smoothed average that looks about a tenth of the period either side of each day
-  const lead = from ? all.findLast(p => ms(p.d) < from)?.y : null, half = wd / 10, part = from ? Core.smooth(all, from, half) : Core.curve(all), trend = part?.length > 1 ? part : null;
+  // A smoothed average that looks about a tenth of the period either side of each day. Everything: a tenth of all the weigh-ins' days, at least two weeks
+  // (it replaced Excel's polynomial, which missed the start of David's history: v4.8)
+  const first = all.length ? ms(all[0].d) : 0, half = wd ? wd / 10 : Math.max(14, (ms(last?.d ?? today()) - first) / DAY / 10);
+  const lead = from ? all.findLast(p => ms(p.d) < from)?.y : null, part = all.length ? Core.smooth(all, from ?? first, half) : null, trend = part?.length > 1 ? part : null;
   const kg = el('input', { id: 'kg', type: 'number', inputmode: 'decimal', step: '0.1', min: 30, max: 250, required: true, placeholder: last?.kg ?? '', value: wEdit?.kg ?? '' }), dt = el('input', { id: 'wdate', type: 'date', required: true, value: wEdit?.d ?? today(), max: today() });
   // Saving on a day that has a weigh-in replaces it. Changing an old weigh-in to another day moves it there.
   const save = e => {
@@ -1163,7 +1157,7 @@ function weightView() {
   return [el('h1', {}, 'Weight'), el('div', { class: 'filters' }, pick('wp', 'Period', PERIODS, wd, v => { wd = +v; })),
     el('div', { class: 'today' },
       el('div', { class: 'card' }, explained('weight', last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
-          trend && 'The line stays at your last weight until the next weigh-in. ' + (from ? `The dotted curve is a smoothed average of your weight, looking about ${Math.round(half / 7)} weeks either side of each day, so it follows the ups and downs of this period.` : 'The dotted curve shows the general direction of all your weigh-ins, like the one in your spreadsheet.'),
+          trend && `The line stays at your last weight until the next weigh-in. The dotted curve is a smoothed average of your weight, looking about ${Math.round(half / 7)} weeks either side of each day, so it follows the ups and downs of ${from ? 'this period' : 'all your weigh-ins'}.`,
           M.weight.length > 50 && 'The spreadsheet repeated your weight every day. Here you see only the days it changed.'),
         pts.length ? chart({ points: pts, groups: [{ n: 'w', c: 'var(--s1)' }], trend, stairs: true, lead, breakDays: Infinity, unit: 'kg', from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
         pts.length ? table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, el('span', { class: 'pmrow' }, change(p), remove(p))]), 'Show all weigh-ins') : null),
