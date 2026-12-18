@@ -139,7 +139,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='3.7';
+const VERSION='3.8';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -481,6 +481,7 @@ const Store = (() => {
 
 /* ---------- Charts ---------- */
 const LINE=1;        // the thickness of every graph line, in pixels
+const BREAK=36;      // days without an exercise that count as a break, shaded grey: three times the 12-day cycle (David, 18 Dec 2026)
 function nice(lo,hi,n=5){const raw=(hi-lo)/n||1,p=10**Math.floor(Math.log10(raw)),st=[1,2,5,10].map(x=>x*p).find(x=>x>=raw),a=Math.floor(lo/st)*st,b=Math.max(a+st,Math.ceil(hi/st)*st),t=[];for(let v=a;v<=b+st/2;v+=st)t.push(+v.toFixed(6));return t;}
 // stairs: the value stays the same until the next point. lead is the value at the start of the period
 function chart({points,groups,proj,trend,stairs,lead,zero,unit,breakDays=45,from,label,tip}){
@@ -494,7 +495,7 @@ function chart({points,groups,proj,trend,stairs,lead,zero,unit,breakDays=45,from
     g.append(svg('text',{x:L-8,y:12,'text-anchor':'end'},unit));
     const span=(x1-x0)/DAY,step=span>1500?12:span>600?6:span>280?3:span>120?2:1;let last=-99;
     for(let y=new Date(x0).getUTCFullYear(),m=0;Date.UTC(y,m)<=x1;m+=step){const t=Date.UTC(y,m),px=X(t);if(t<x0||px-last<48||px>W-R)continue;last=px;g.append(svg('text',{x:px,y:H-8,'text-anchor':'middle'},day(t,step===12?{year:'numeric'}:{month:'short',year:'2-digit'})));}
-    for(let k=1;k<xs.length;k++){const gap=(xs[k]-xs[k-1])/DAY,a=X(xs[k-1])+5,b=X(xs[k])-5;if(gap>=60&&breakDays<60&&b-a>16){g.append(svg('rect',{x:a,y:T,width:b-a,height:H-T-B,fill:'var(--axis)',opacity:.18}));if(b-a>34)g.append(svg('text',{x:(a+b)/2,y:T-8,'text-anchor':'middle'},`${Math.round(gap/7)} wk gap`));}}
+    for(let k=1;k<xs.length;k++){const gap=(xs[k]-xs[k-1])/DAY,a=X(xs[k-1])+5,b=X(xs[k])-5;if(gap>=BREAK&&isFinite(breakDays)&&b-a>16){g.append(svg('rect',{x:a,y:T,width:b-a,height:H-T-B,fill:'var(--axis)',opacity:.18}));if(b-a>34)g.append(svg('text',{x:(a+b)/2,y:T-8,'text-anchor':'middle'},`${Math.round(gap/7)} wk gap`));}}
     if(proj){const q=proj.line,e=q.at(-1),now=X(ms(today()));
       g.append(svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[3])}`).join('L')+'L'+q.slice().reverse().map(p=>`${X(p[0])},${Y(p[2])}`).join('L')+'Z',fill:proj.c,opacity:.14}),svg('path',{d:'M'+q.map(p=>`${X(p[0])},${Y(p[1])}`).join('L'),fill:'none',stroke:proj.c,'stroke-width':LINE,'stroke-dasharray':'6 4'}),
        svg('text',{x:X(e[0])+8,y:Y(e[1])+4,style:'fill:var(--ink);font-weight:600'},`about ${Math.round(e[1])}`),svg('line',{x1:now,x2:now,y1:T,y2:H-B,stroke:'var(--ink2)'}),svg('text',{x:now,y:T-8,'text-anchor':'middle'},'Today'));}
@@ -520,8 +521,8 @@ function chart({points,groups,proj,trend,stairs,lead,zero,unit,breakDays=45,from
 function spark(points,x0,now){
   const W=240,H=64,x1=ms(today()),X=t=>3+(t-x0)/(x1-x0||1)*(W-8),top=Math.max(1,...points.map(p=>p.y)),Y=v=>H-4-v/top*(H-10),s=svg('svg',{viewBox:`0 0 ${W} ${H}`,preserveAspectRatio:'none','aria-hidden':'true'});
   s.append(svg('line',{x1:0,x2:W,y1:H-1,y2:H-1,stroke:'var(--line)','vector-effect':'non-scaling-stroke'}));
-  // A break of 60 days or more is shaded light grey, as in the big charts, but without its label
-  for(let k=1;k<points.length;k++){const t0=ms(points[k-1].d),t1=ms(points[k].d),a=X(t0)+2,b=X(t1)-2;if((t1-t0)/DAY>=60&&b-a>3)s.append(svg('rect',{class:'gap',x:a,y:0,width:b-a,height:H-1,fill:'var(--axis)',opacity:.18}));}
+  // A break (BREAK days or more) is shaded light grey, as in the big charts, but without its label
+  for(let k=1;k<points.length;k++){const t0=ms(points[k-1].d),t1=ms(points[k].d),a=X(t0)+2,b=X(t1)-2;if((t1-t0)/DAY>=BREAK&&b-a>3)s.append(svg('rect',{class:'gap',x:a,y:0,width:b-a,height:H-1,fill:'var(--axis)',opacity:.18}));}
   for(const mine of[false,true]){const runs=[],draw=(d,w)=>d&&s.append(svg('path',{d,fill:'none',stroke:mine?'var(--s1)':'var(--other)','stroke-width':w,'stroke-linecap':'round','stroke-linejoin':'round','vector-effect':'non-scaling-stroke'}));let v,t0;
     for(const p of points){if((p.v===now)!==mine)continue;const t=ms(p.d),at=X(t)+','+Y(p.y);if(v===p.v&&(t-t0)/DAY<=45)runs.at(-1).push(at);else runs.push([at]);v=p.v;t0=t;}
     draw(runs.filter(r=>r.length>1).map(r=>'M'+r.join('L')).join(''),LINE);draw(runs.filter(r=>r.length===1).map(r=>'M'+r+'h.01').join(''),3);}        // a session on its own is a dot
