@@ -169,7 +169,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='5.8';
+const VERSION='5.9';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -321,7 +321,9 @@ const Core = (() => {
      From v5.6 every entry changed in the period has a line, so a longer period never hides a line that a shorter one shows:
      - a deleted entry always shows as deleted. If it was not there at the start of the period (or was saved before v5.4, when nothing
        kept the version before), before is its last version, so Restore brings that back.
-     - an entry changed and then put back as it was shows as kind same, with nothing to restore. */
+     - an entry changed and then put back as it was shows as kind same, with nothing to restore.
+     From v5.9 an entry added (or restored) in the period and changed after that reads as edited, with before its first version in the
+     period, so Restore undoes the changes and never removes the workout. Only an entry not changed since it was added is new. */
   function netChanges(map, skip, from = 0, vs = versions(map)) {
     const byId = new Map();
     for (const c of changes(map, skip, vs)) if (c.t >= from) {        // newest first, so the first change seen for an id is its latest
@@ -330,6 +332,7 @@ const Core = (() => {
     }
     return [...byId.values()].map(({ last, ...o }) => {
       if (!o.after) return { ...o, before: o.before || last.before, kind: 'del' };        // a delete always has the version it removed
+      if (!o.before && o.n > 1) o.before = o.first.after;        // added in the period, then changed (v5.9)
       if (!o.before) return { ...o, kind: o.first.kind === 'back' ? 'back' : 'new' };
       return { ...o, kind: same(o.before, o.after) ? 'same' : 'edit' };
     });
