@@ -172,7 +172,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='6.1';
+const VERSION='6.2';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1714,7 +1714,10 @@ function render() {
   if (shownDay !== today() && !formId && !editing) here = null;        // a new day starts on the next exercise
   formId = null; shownDay = today();
   $('#nav').replaceChildren(...Object.keys(VIEWS).map(v => button(v, () => go(v), { 'aria-current': v === view || v === 'History' && view === 'Changes' ? 'page' : null })));
-  $('#main').replaceChildren(...VIEW()().filter(Boolean)); undoButton();
+  // Charts draw only once they are on the page, a frame later. Until then #main keeps its height, so the page doesn't shrink and jump to the top (v6.2: Delete in Show all weigh-ins)
+  const m = $('#main'); m.style.minHeight = m.offsetHeight + 'px';
+  m.replaceChildren(...VIEW()().filter(Boolean)); undoButton();
+  requestAnimationFrame(() => requestAnimationFrame(() => { m.style.minHeight = ''; }));
 }
 const backupToday = () => Store.daily().catch(e => toast('Today’s backup could not be made. ' + explain(e), null, true));
 function start() {
