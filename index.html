@@ -146,6 +146,14 @@ button:disabled{opacity:.5;cursor:default}
 .sw label{flex:none}.sw span{padding:0 14px;font-size:.9rem}
 .pmrow{display:flex;gap:6px}.pm{width:36px;height:30px;padding:0;font-size:1.15rem;font-weight:700;line-height:1}.pm:disabled{opacity:.4;cursor:default}
 dialog:has(.neckform){width:min(720px,92vw)}
+/* Entry history (v5.4) */
+.gone{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px dashed var(--axis);border-radius:6px;padding:4px 4px 4px 8px;color:var(--ink2)}.gone s{display:block}.grid td .gone button{width:auto;min-height:0;border:1px solid var(--axis);background:var(--card);padding:3px 10px;flex:none}
+.versions{border:1px solid var(--line);border-radius:10px;padding:10px 14px;display:grid;gap:0}.versions .head{align-items:center;margin-bottom:4px}
+.ver{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:8px 0;border-top:1px solid var(--line);min-height:44px}.ver>div{overflow-wrap:anywhere}.ver button{flex:none;padding:4px 12px}.versions>p{margin-top:6px}
+.rcgrid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:14px 20px;align-items:start}.rcgrid>.lab{padding-top:6px;margin:0}.rcgrid .chips{align-items:center}
+@media(max-width:700px){.rcgrid{grid-template-columns:minmax(0,1fr);gap:6px}}
+.changes{border:0;max-height:none}.changes td{vertical-align:middle}.changes td:nth-child(2){white-space:nowrap}.changes input{width:18px;height:18px;accent-color:var(--btn);margin:0;display:block}
+.badge{display:inline-block;border-radius:6px;padding:1px 8px;font-size:.8rem;font-weight:600;white-space:nowrap}.b-edit{background:var(--wash);color:var(--s1)}.b-del{background:light-dark(#fde5e3,#3a1714);color:light-dark(#a82020,#ff9a92)}.b-new{background:light-dark(#dcf5ee,#0f2e27);color:light-dark(#00795f,#3fd6b0)}
 </style>
 </head>
 <body>
@@ -156,7 +164,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='5.3';
+const VERSION='5.4';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -169,7 +177,9 @@ const VERSION='5.3';
    An exercise of kind neck keeps each session in k: b and lr are the bands (each 1 to 5) for Back and for Left/Right, bt and lrt their
    seconds, fh, fd and ft the height (cm), the distance from the support to the toes (cm, from v4.2) and the seconds of Front, fx 1 when
    Front was done but not measured. A done entry without k was not measured.
-   The newest record for an id wins. del marks something removed.
+     h|e|163|push-ups|1734...   an earlier version of an entry or weigh-in (from v5.4): v is that version as it was, with its t and by (who saved it).
+                               The id ends with the earlier version's t. A device adds one each time it saves over a version.
+   The newest record for an id wins. del marks something removed. From v5.4 a removed entry or weigh-in keeps its content.
    p is the newest time the author had seen for that id, so two devices changing the same thing unseen can be noticed. */
 const Core = (() => {
   const TAGS = ['Tired', 'Late', 'Slow reps', 'Away', 'Sick', 'Injury'];
@@ -191,8 +201,11 @@ const Core = (() => {
   }
 
   const content = r => { const { t, p, ...rest } = r; return JSON.stringify(Object.entries(rest).sort(([a], [b]) => a < b ? -1 : 1)); };
+  // Entries and weigh-ins keep their earlier versions
+  const KEEP = /^[eow]\|/;
   function merge(files) {
-    const byId = new Map(), out = new Map();
+    const byId = new Map(), out = new Map(), older = new Map();
+    out.older = older;        // the versions that lost, for each entry and weigh-in: they are earlier versions too
     for (const f of files) for (const r of f.records) { if (!byId.has(r.id)) byId.set(r.id, []); byId.get(r.id).push({ r, by: f.device || 'another device' }); }
     for (const [id, list] of byId) {
       list.sort((a, b) => b.r.t - a.r.t || (content(a.r) < content(b.r) ? 1 : -1));
@@ -201,6 +214,7 @@ const Core = (() => {
       if (alt && win.r.del) [win, alt] = [alt, null];        // never let an unseen change disappear behind a delete
       if (alt?.r.del) alt = null;
       out.set(id, { ...win.r, by: win.by, seen: list[0].r.t, ...(alt ? { alt: { ...alt.r, by: alt.by } } : {}) });
+      if (KEEP.test(id) && list.length > 1) older.set(id, list.filter(o => o !== win).map(o => ({ ...o.r, by: o.by })));
     }
     return out;
   }
@@ -212,10 +226,72 @@ const Core = (() => {
   function restore(then, now) {
     const out = { recs: [], back: [], changed: [], gone: [] };
     for (const id of new Set([...then.keys(), ...now.keys()])) {
+      if (id.startsWith('h|')) continue;        // earlier versions are never taken away
       const a = then.get(id), b = now.get(id), what = live(a) ? !live(b) ? 'back' : bare(a) !== bare(b) ? 'changed' : null : live(b) ? 'gone' : null;
       if (what) { out[what].push(id); out.recs.push(what === 'gone' ? { id, del: 1, base: b.seen } : { ...a, base: b?.seen }); }
     }
     return out;
+  }
+
+  /* Entry history (from v5.4) */
+  // A version as it is kept: its content, when it was saved (t) and by whom (by)
+  const kept = r => { const { p, seen, alt, base, key, cyc, est, ...v } = r; return v; };
+  // What a device writes when it saves over versions: one h| record for each, unless it is there already
+  function keep(id, olds, t, have) {
+    if (!KEEP.test(id)) return [];
+    const out = new Map();
+    for (const o of olds) if (o?.t) {
+      const hid = `h|${id}|${o.t}`; if (!have(hid) && !out.has(hid)) out.set(hid, { id: hid, t, v: { ...kept(o), id } });
+    }
+    return [...out.values()];
+  }
+  // Every version of each entry and weigh-in, oldest first: the earlier ones kept, the ones other devices still hold, and the current one
+  function versions(map) {
+    const all = new Map(), add = (id, v) => {
+      if (!KEEP.test(id) || !v?.t) return;
+      if (!all.has(id)) all.set(id, new Map());
+      all.get(id).set(v.t + bare(v), kept(v));
+    };
+    for (const r of map.values()) if (r.id.startsWith('h|')) add(r.v?.id, r.v); else add(r.id, r);
+    for (const [id, list] of map.older || []) for (const r of list) add(id, r);
+    return new Map([...all].map(([id, vs]) => [id, [...vs.values()].sort((a, b) => a.t - b.t)]));
+  }
+  const hasContent = r => JSON.parse(bare(r)).some(([k]) => k !== 'id' && k !== 'del');
+  // The content of a deleted entry or weigh-in: kept in the delete itself from v5.4, or else the last version before it
+  function deleted(map, vs = versions(map)) {
+    const out = new Map();
+    for (const [id, list] of vs) {
+      const now = map.get(id); if (!now?.del) continue;
+      const { del, ...was } = hasContent(now) ? kept(now) : list.findLast(v => !v.del && v.t < now.t) || {};
+      if (was.id) out.set(id, { ...was, at: now.t, by: now.by });
+    }
+    return out;
+  }
+  /* Every save, edit and delete of an entry or weigh-in, newest first. skip holds the names of files that are imported, not saved
+     (the spreadsheet), so their versions are where the story starts. kind: new, back (a deleted one came back), edit or del. */
+  const same = (a, b) => bare(a) === bare(b);
+  function changes(map, skip = new Set(), vs = versions(map)) {
+    const out = [];
+    for (const [id, list] of vs) list.forEach((v, i) => {
+      if (skip.has(v.by)) return;
+      const prev = list[i - 1], was = prev && !prev.del ? prev : null;
+      if (v.del) { if (was) out.push({ id, t: v.t, by: v.by, kind: 'del', before: was, after: null }); return; }
+      if (was && bare(was) === bare(v)) return;          // saved again with nothing changed
+      out.push({ id, t: v.t, by: v.by, kind: was ? 'edit' : prev ? 'back' : 'new', before: was, after: v });
+    });
+    return out.sort((a, b) => b.t - a.t || (a.id < b.id ? -1 : 1));
+  }
+  // The records that undo the chosen changes. For each entry, it goes back to how it was before the oldest chosen change.
+  function undoChanges(map, chosen) {
+    const first = new Map();
+    for (const c of chosen) if (!first.has(c.id) || c.t < first.get(c.id).t) first.set(c.id, c);
+    const recs = [];
+    for (const [id, c] of first) {
+      const now = map.get(id), base = now?.seen;
+      if (!c.before) { if (now && !now.del) recs.push({ id, del: 1, base }); }
+      else if (!now || now.del || bare(now) !== bare(c.before)) { const { t, by, del, ...v } = c.before; recs.push({ ...v, id, base }); }
+    }
+    return recs;
   }
 
   function model(map) {
@@ -322,7 +398,7 @@ const Core = (() => {
     return Array.from({ length: n + 1 }, (_, k) => { const t = start + Math.round((last - start) / DAY * k / n) * DAY; return [t, at(t)]; });
   }
 
-  return { APP, FORMAT, DAY, sum, iso, ms, slug, readFile, writeFile, merge, restore, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth, neckRows, neckText, rung };
+  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, deleted, changes, undoChanges, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth, neckRows, neckText, rung };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -339,7 +415,7 @@ const Store = (() => {
     const all = drafts(); if (d) all[id] = d; else delete all[id];
     try { localStorage.setItem(DRAFTS, JSON.stringify(all)); spare = null; return true; } catch { spare = all; return false; }
   };
-  let dir = null, own = null, map = new Map(), damaged = [], problem = null, history = false, stamp = '', queue = Promise.resolve();
+  let dir = null, own = null, map = new Map(), imported = new Set(), damaged = [], problem = null, history = false, stamp = '', queue = Promise.resolve();
 
   // The browser keeps the folder between visits here
   const remember = (mode, act) => new Promise((ok, no) => {
@@ -394,6 +470,7 @@ const Store = (() => {
     history = good.some(f => f.name === HISTORY);
     const changed = now !== stamp; stamp = now;
     if (changed) map = Core.merge(good.map(f => f.data));
+    imported = new Set(good.filter(f => f.name === HISTORY || f.data.kind === 'history').map(f => f.data.device || 'another device'));
     return changed;
   }
 
@@ -432,9 +509,13 @@ const Store = (() => {
     if (problem) throw new Error('Saving is off until the problem shown at the top is fixed');
     let t = Date.now(); const before = recs.map(r => map.get(r.id));
     const mine = new Map(own.records.map(r => [r.id, r]));
-    for (const { base, t: _t, p: _p, by: _by, seen: _seen, alt: _alt, key: _key, cyc: _cyc, est: _est, ...r } of recs) {
+    for (let { base, t: _t, p: _p, by: _by, seen: _seen, alt: _alt, key: _key, cyc: _cyc, est: _est, at: _at, ...r } of recs) {
       t = Math.max(t, (map.get(r.id)?.seen || 0) + 1);
+      const was = map.get(r.id), had = mine.get(r.id);
+      // An entry or weigh-in that is deleted keeps what it held, and every version saved over is kept as an earlier version
+      if (r.del && Core.KEEP.test(r.id) && was && !was.del) { const { del: _d, ...old } = Core.kept(was); r = { ...old, id: r.id, del: 1 }; delete r.t; delete r.by; }
       for (const k in r) if (r[k] == null || r[k] === '' || r[k] === false || Array.isArray(r[k]) && !r[k].length) delete r[k];
+      for (const h of Core.keep(r.id, [was, was?.alt, had && { ...had, by: own.device }], t, id => mine.has(id) || map.has(id))) mine.set(h.id, h);
       mine.set(r.id, { ...r, t, ...(base ? { p: base } : {}) });
     }
     await put(dir, ownName(), Core.writeFile({ device: prefs.device || own.device, deviceId: own.deviceId, saved: new Date(t).toISOString(), history: own.history || map.has('c|1'), records: [...mine.values()] }));
@@ -464,10 +545,11 @@ const Store = (() => {
     if (history && !files.files[HISTORY]) throw new Error('This backup does not have your spreadsheet history in it');        // restoring it would remove all of that
     try { return Core.merge(Object.values(files.files).map(Core.readFile)); } catch (e) { throw new Error(e instanceof SyntaxError ? 'A file in this backup is damaged' : 'This backup can’t be used: ' + e.message); }
   };
-  const weekly = async () => {
+  // One backup a day, made when the app opens or is come back to on a new day
+  const daily = async () => {
     if (problem) return null;
     const last = (await backups())[0];
-    return last && Core.ms(Core.iso(new Date())) - Core.ms(last.day) < 7 * Core.DAY ? null : backup();
+    return last && last.day === Core.iso(new Date()) ? null : backup();
   };
 
   /* Puts back this device's file or the spreadsheet history, from this window's copy or the newest backup that has it. The damaged file is kept in Backups. */
@@ -491,9 +573,9 @@ const Store = (() => {
   });
 
   return {
-    HISTORY, prefs, setPref, drafts, setDraft, rememberedFolder, inspect, connect, reopen, refresh: () => locked(refresh), save, backup, backups, openBackup, weekly, repair, canRepair, ownName,
+    HISTORY, prefs, setPref, drafts, setDraft, rememberedFolder, inspect, connect, reopen, refresh: () => locked(refresh), save, backup, backups, openBackup, daily, repair, canRepair, ownName,
     supported: () => 'showDirectoryPicker' in window,
-    get folder() { return dir?.name; }, get map() { return map; }, get problem() { return problem; }, get damaged() { return damaged; }, get open() { return !!dir; },
+    get folder() { return dir?.name; }, get map() { return map; }, get imported() { return imported; }, get problem() { return problem; }, get damaged() { return damaged; }, get open() { return !!dir; },
   };
 })();
 
@@ -997,30 +1079,42 @@ function entryForm({ n, x }, id, e, recent) {
 const when = e => !e.d || e.est ? 'No date' : (e.around ? 'around ' : '') + fmt(e.d);
 
 /* ---------- History ---------- */
-let query = '';
+let query = '', showGone = false;
 function historyView() {
   const xs = M.active, usual = Object.fromEntries(xs.map(x => [x.key, lastVariant(x)])), body = el('tbody'), count = el('p', { class: 'small soft', role: 'status' });
+  // Deleted entries, shown struck through in their place when asked for. A cycle with nothing else left in it gets its row back.
+  const gone = new Map(), cycles = M.cycles.slice();
+  if (showGone) for (const [id, r] of Core.deleted(Store.map)) {
+    const [k, n, key] = id.split('|'); if (k !== 'e' || !xs.some(x => x.key === key)) continue;
+    gone.set(n + '|' + key, { id, r }); if (!cycles.some(c => c.n === +n)) cycles.push({ n: +n, c: {}, d: r.d, gone: 1 });
+  }
+  cycles.sort((a, b) => a.n - b.n);
   const fill = () => {
     const q = query.trim().toLowerCase(); let hits = 0;
-    body.replaceChildren(...M.cycles.slice().reverse().flatMap(c => {
+    body.replaceChildren(...cycles.slice().reverse().flatMap(c => {
       const m = xs.map(x => { const e = c.c[x.key]; return !!q && !!e && [e.x, e.v, extra(e)].join(' ').toLowerCase().includes(q); });
       if (q && !m.some(Boolean)) return [];
       hits += m.filter(Boolean).length;
-      return el('tr', {}, el('td', {}, el('b', {}, c.e ? 'No date' : c.d ? fmt(c.d) : ''), c.e ? el('small', {}, 'about ' + day(ms(c.d), { month: 'short', year: 'numeric' })) : null, c.note ? el('small', { style: 'white-space:normal;max-width:150px' }, c.note) : null), xs.map((x, j) => {
-        const e = c.c[x.key];
+      return el('tr', {}, el('td', {}, el('b', {}, c.e ? 'No date' : c.d ? fmt(c.d) : ''), c.gone ? el('small', {}, 'Only deleted entries') : null, c.e ? el('small', {}, 'about ' + day(ms(c.d), { month: 'short', year: 'numeric' })) : null, c.note ? el('small', { style: 'white-space:normal;max-width:150px' }, c.note) : null), xs.map((x, j) => {
+        const e = c.c[x.key], g = !e && gone.get(c.n + '|' + x.key);
+        if (g) return el('td', {}, el('div', { class: 'gone' }, el('div', {}, el('s', {}, cellText(x, g.r) || 'Entry'), el('small', {}, 'Deleted ' + stamp(g.r.at, true))), button('Restore', () => commit([putBack(g.id, g.r)], `${x.name} restored.`), { 'aria-label': `Restore ${x.name}, cycle started ${c.e ? 'before 2022' : c.d ? fmt(c.d) : c.n}` })));
+        if (!e && c.gone) return el('td');          // a cycle with only deleted entries: restore one to add to it
         if (!e) return el('td', {}, button('Add', () => edit(c, x), { class: 'cell-new', 'aria-label': `Add ${x.name}, cycle started ${c.e ? 'before 2022' : fmt(c.d)}` }));
         const sub = [e.s && e.v !== usual[x.key] && e.v, (e.s || e.done || e.skip) && extra(e)].filter(Boolean).join(' · ');
         return el('td', {}, el('button', { type: 'button', class: m[j] ? 'hit' : '', onclick: () => edit(c, x) }, el('span', { class: e.s || e.done ? '' : 'soft' }, cellText(x, e)), sub ? el('small', {}, sub) : null, e.alt ? el('small', {}, '⚠ two versions') : null));
       }));
     }));
-    count.textContent = q ? `${hits} matching entr${hits === 1 ? 'y' : 'ies'}` : `${M.cycles.length} cycles, newest first. Click any entry to open it.`;
+    count.textContent = (q ? `${hits} matching entr${hits === 1 ? 'y' : 'ies'}.` : `${M.cycles.length} cycles, newest first. Click any entry to open it.`) + (showGone ? ` Showing ${gone.size} deleted entr${gone.size === 1 ? 'y' : 'ies'}.` : '');
   };
   fill();
-  return [el('h1', {}, 'History'), el('div', { class: 'filters' }, el('div', { style: 'min-width:280px' }, el('label', { for: 'q' }, 'Search notes and variants'), el('input', { id: 'q', type: 'search', value: query, placeholder: 'For example: holiday, tired, archer', oninput: e => { query = e.target.value; fill(); } })), count),
+  const tick = el('input', { type: 'checkbox', id: 'gone', checked: showGone, onchange: e => { showGone = e.target.checked; render(); $('#gone').focus(); } });
+  return [el('h1', {}, 'History'), el('div', { class: 'filters' }, el('div', { style: 'min-width:280px' }, el('label', { for: 'q' }, 'Search notes and variants'), el('input', { id: 'q', type: 'search', value: query, placeholder: 'For example: holiday, tired, archer', oninput: e => { query = e.target.value; fill(); } })),
+      el('div', { class: 'actions' }, el('label', { class: 'switch' }, tick, 'Show deleted'), button('Recent changes', () => { RC = { ticked: new Set(), show: 'all', limit: 100, since: null }; view = 'Changes'; render(); scrollTo(0, 0); })), count),
     el('div', { class: 'scroll broad', tabindex: 0, role: 'region', 'aria-label': 'History' }, el('table', { class: 'grid' }, el('thead', {}, el('tr', {}, el('th', {}, 'Cycle started'), xs.map(x => el('th', {}, x.name)))), body))];
 }
 // Adds or changes an entry. c is its cycle, or null for an old entry without one. back is where Cancel goes, if not just out of the window
 function edit(c, x, old, back) {
+  if (!edit.again) openVersions = false; edit.again = false;        // Earlier versions starts closed, and stays open after a restore
   const e = c ? c.c[x.key] : old, id = c ? `e|${c.n}|${x.key}` : old.id, undated = !c || c.e, base = Store.map.get(id)?.seen, d = $('#dlg'), isDone = ticked(x), isNeck = x.kind === 'neck', msg = el('p', { class: 'alert', role: 'alert' });
   const sets = setBoxes('es', () => { msg.textContent = ''; }), variant = variantPicker('ev', x, e?.v || usualVariant(x)), chips = tagChips(e?.g), note = el('textarea', { id: 'en', rows: 2 }, e?.n || '');
   sets.fill(e?.s?.length || 3, e?.s);
@@ -1037,9 +1131,12 @@ function edit(c, x, old, back) {
     if (!r.skip) r.skip = null; if (!r.done) r.done = null; if (!r.around) r.around = null;
     finish(r, e ? 'Entry changed.' : 'Entry added.');
   };
-  const alt = e?.alt;
+  const alt = e?.alt, now = e && Store.map.get(id), mine = now && !Store.imported.has(now.by), vs = e ? earlier(id) : [];
+  const panel = vs.length ? versionsPanel(id, x, now, vs, () => { edit.again = true; const c2 = c && M.cycles.find(k => k.n === c.n); edit(c2, x, c ? null : M.old[x.key]?.find(o => o.id === id), back); }) : null;
+  const more = panel && el('span', { hidden: openVersions }, ' · ', button(`Earlier versions (${vs.length})`, () => { panel.hidden = false; more.hidden = true; openVersions = true; panel.querySelector('button').focus(); }, { class: 'link' }));
+  if (panel) { panel.hidden = !openVersions; panel.querySelector('.link').onclick = () => { panel.hidden = true; more.hidden = false; openVersions = false; more.querySelector('button').focus(); }; }
   d.replaceChildren(el('form', { class: 'form', onsubmit: save },
-    el('div', {}, el('h2', { style: 'margin:0' }, x.name), el('p', { class: 'soft small' }, undated ? 'No date in your spreadsheet' : `Cycle started ${fmt(c.d)}`)),
+    el('div', {}, el('h2', { style: 'margin:0' }, x.name), el('p', { class: 'soft small' }, [undated ? 'No date in your spreadsheet' : `Cycle started ${fmt(c.d)}`, mine && `${vs.length ? 'changed' : 'saved'} ${stamp(now.t)}`].filter(Boolean).join(' · '), more)), panel,
     alt ? el('div', { class: 'flag' }, el('p', { style: 'margin-bottom:8px' }, `⚠ Two devices saved this. ${e.by}: ${cellText(x, e)}, ${c ? fmt(e.d) : 'No date'}. ${alt.by}: ${cellText(x, alt)}, ${c ? fmt(alt.d) : 'No date'}.`),
       el('div', { class: 'actions' }, button(`Use ${e.by}`, () => finish({ ...e }, 'Choice saved.')), button(`Use ${alt.by}`, () => finish({ ...alt }, 'Choice saved.')))) : null,
     isNeck ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), ...neck.node, el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'With no bands and Front not measured, it counts as done, no numbers.')] : isDone ? [el('label', { class: 'check', style: 'margin:0' }, done, 'Done'), el('div', {}, el('label', { for: 'er' }, 'Routine'), routine)] : [el('fieldset', {}, el('legend', {}, Core.isSecs(x, e?.v || usualVariant(x)) ? 'Sets, in seconds' : 'Sets'), sets.row), variant.node],
@@ -1048,6 +1145,89 @@ function edit(c, x, old, back) {
     e?.x ? el('p', { class: 'small soft' }, 'Original Excel text: ' + e.x) : null, msg,
     el('div', { class: 'actions' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', () => { if (back) back(); else d.close(); }), e ? button('Delete', () => finish({ del: 1 }, 'Entry deleted.'), { class: 'danger', style: 'margin-left:auto' }) : null)));
   if (d.open) { d.scrollTop = 0; d.querySelector('form input').focus(); } else d.showModal();
+}
+
+/* ---------- Earlier versions and Recent changes (v5.4) ---------- */
+// For example 19 Dec, 09:14, in this device's time. With short, the day only. The year shows when it is not this year.
+const stamp = (t, short) => { const d = new Date(t), y = d.getFullYear() !== new Date().getFullYear() ? { year: 'numeric' } : {}; return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...y }) + (short ? '' : ', ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })); };
+const dayShort = s => day(ms(s), { day: 'numeric', month: 'short', ...(s.slice(0, 4) !== today().slice(0, 4) ? { year: 'numeric' } : {}) });
+// The record that brings a version back
+const putBack = (id, v) => { const { t: _t, by: _by, del: _del, at: _at, ...r } = v; return { ...r, id, base: Store.map.get(id)?.seen }; };
+// What an id is about: the exercise (x), its name, and the cycle or day
+function subject(id, r) {
+  const [k, a, b] = id.split('|');
+  if (k === 'w') return { name: 'Weigh-in', where: dayShort(a) };
+  const key = k === 'e' ? b : a, x = M.ex.find(x => x.key === key) || { key, name: key, kind: 'reps' }, c = k === 'e' && M.cycles.find(c => c.n === +a);
+  return { x, name: x.name, where: k === 'o' || c?.e ? 'No date' : c?.d ? dayShort(c.d) : r?.d ? dayShort(r.d) : 'Cycle ' + a };
+}
+// One version in a line: the sets (or kg), the variant when the exercise has more than one, the tags and the note
+const versionText = (id, r) => {
+  if (id.startsWith('w|')) return `${r.kg} kg`;
+  const { x } = subject(id, r);
+  return [cellText(x, r) || 'Nothing', r.s && variants(x).length > 1 && r.v, ...(r.s || r.done || r.skip ? [...(r.g || []), r.n && `“${r.n}”`] : [])].filter(Boolean).join(' · ');
+};
+const whenSaved = v => Store.imported.has(v.by) ? 'From your spreadsheet' : stamp(v.t);
+// The earlier versions of one entry that differ from it now, newest first
+function earlier(id) {
+  const now = Store.map.get(id), seen = [now];
+  return (Core.versions(Store.map).get(id) || []).filter(v => v.t !== now.t && !v.del).reverse().filter(v => !seen.some(s => Core.same(s, v)) && seen.push(v));
+}
+let openVersions = false;
+function versionsPanel(id, x, now, vs, reopen) {
+  const msg = el('p', { class: 'alert', role: 'alert' });
+  const row = (v, current) => el('div', { class: 'ver' }, el('div', {}, el('span', { class: 'soft' }, whenSaved(v)), ' ', el('span', {}, versionText(id, v)), current ? el('span', { class: 'soft' }, ' (now)') : null),
+    current ? null : button('Restore', async () => { if (await commit([putBack(id, v), ...(v.v && v.v !== now.v ? unhide(x, v.v) : [])], `${x.name}: earlier version restored.`)) reopen(); else msg.textContent = 'Not restored.'; }, { 'aria-label': `Restore the version of ${whenSaved(v)}` }));
+  return el('div', { class: 'versions' }, el('div', { class: 'head' }, el('b', {}, 'Earlier versions'), button('Hide', null, { class: 'link' })), row(now, true), vs.map(v => row(v)), msg,
+    el('p', { class: 'small soft' }, 'Restore brings that version back. The one it replaces is kept, so you can change your mind.'));
+}
+
+let RC = { ticked: new Set(), show: 'all', limit: 100, since: null };
+const KINDS_SHOWN = { new: ['New', 'new'], back: ['Restored', 'new'], edit: ['Edited', 'edit'], del: ['Deleted', 'del'] };
+const SHOW = [['all', 'All changes'], ['del', 'Deletes'], ['edit', 'Edits'], ['new', 'New entries']];
+const SINCE = [['Today', d => d], ['3 days', d => d.setDate(d.getDate() - 3)], ['1 week', d => d.setDate(d.getDate() - 7)], ['2 weeks', d => d.setDate(d.getDate() - 14)], ['1 month', d => d.setMonth(d.getMonth() - 1)]];
+function changesView() {
+  const all = Core.changes(Store.map, Store.imported), key = c => c.id + '@' + c.t, keys = new Set(all.map(key));
+  for (const k of RC.ticked) if (!keys.has(k)) RC.ticked.delete(k);          // gone since, for example undone
+  const shown = all.filter(c => RC.show === 'all' || KINDS_SHOWN[c.kind][1] === RC.show), boxes = new Map();
+  const status = el('span', { class: 'small soft', role: 'status' }), go = button('', restore, { class: 'primary' }), none = button('Untick all', () => { RC.ticked.clear(); RC.since = null; render(); });
+  const state = () => {
+    for (const [k, b] of boxes) b.checked = RC.ticked.has(k);
+    const n = RC.ticked.size; go.textContent = `Restore ${n} ticked change${n === 1 ? '' : 's'}`; go.disabled = !n; none.disabled = !n;
+    status.textContent = `${n} of ${all.length} ticked. Restore can itself be undone.`;
+  };
+  // A change is undone with the later changes to the same entry, so they are ticked together
+  const tick = (c, on) => { for (const o of all) if (o.id === c.id && (on ? o.t >= c.t : o.t <= c.t)) RC.ticked[on ? 'add' : 'delete'](key(o)); RC.since = null; state(); };
+  const since = (name, from) => {
+    const d = new Date(from); d.setHours(0, 0, 0, 0); RC.since = name; RC.day = Core.iso(d); RC.ticked.clear();
+    for (const c of all) if (c.t >= d.getTime() && (c.kind === 'edit' || c.kind === 'del')) for (const o of all) if (o.id === c.id && o.t >= c.t) RC.ticked.add(key(o));
+    RC.limit = Math.max(RC.limit, shown.findLastIndex(c => c.t >= d.getTime()) + 1); render(); $(`[data-since="${name}"]`)?.focus();
+  };
+  async function restore() {
+    const chosen = all.filter(c => RC.ticked.has(key(c))), recs = Core.undoChanges(Store.map, chosen), n = chosen.length;
+    if (!recs.length) { toast('Nothing to restore: those entries are already as they were.'); return; }
+    await commit(recs, `Restored ${n} change${n === 1 ? '' : 's'}.`, { saved: () => { RC.ticked.clear(); RC.since = null; } });
+  }
+  const date = el('input', { type: 'date', id: 'since', max: today(), value: RC.since ? RC.day : '', style: 'width:auto', onchange: e => e.target.value && since('day', e.target.value + 'T00:00') });
+  const row = c => {
+    const { name, where } = subject(c.id, c.before || c.after), k = key(c), [label, cls] = KINDS_SHOWN[c.kind];
+    const box = el('input', { type: 'checkbox', checked: RC.ticked.has(k), 'aria-label': `Tick: ${label}, ${name}, ${where}, ${stamp(c.t)}`, onchange: e => tick(c, e.target.checked) }); boxes.set(k, box);
+    return el('tr', {}, el('td', {}, box), el('td', { class: 'soft' }, stamp(c.t)), el('td', {}, el('span', { class: 'badge b-' + cls }, label)), el('td', {}, name), el('td', {}, where),
+      el('td', {}, c.before ? versionText(c.id, c.before) : el('span', { class: 'soft' }, '(none)')), el('td', {}, c.after ? versionText(c.id, c.after) : el('span', { class: 'soft' }, 'Deleted')));
+  };
+  const list = shown.slice(0, RC.limit);
+  const out = [button('‹ History', () => { view = 'History'; render(); scrollTo(0, 0); }, { class: 'link backl' }), el('h1', {}, 'Recent changes'),
+    el('p', { class: 'soft', style: 'margin:6px 0 16px' }, 'Every save, edit and delete, newest first. Tick the changes to undo, then Restore. Anything you don’t tick stays as it is. Includes weigh-ins.'),
+    el('div', { class: 'rcgrid' }, el('span', { class: 'lab' }, 'Tick everything since'), el('div', {}, el('div', { class: 'chips' }, SINCE.map(([name, back]) => { const d = new Date(); back(d); return button(name, () => since(name, d), { 'aria-pressed': String(RC.since === name), 'data-since': name }); }), el('label', { for: 'since', class: 'soft', style: 'font-weight:400;margin:0 0 0 8px;align-self:center' }, 'or a day:'), date),
+        el('p', { class: 'small soft', style: 'margin-top:8px' }, 'Ticks deletes and edits only. New entries stay unticked, so real workouts aren’t removed by accident. You can still tick one yourself.')),
+      el('span', { class: 'lab' }, 'Show'), el('div', { class: 'chips' }, SHOW.map(([v, name]) => button(name, () => { RC.show = v; render(); $(`[data-show="${v}"]`)?.focus(); }, { 'aria-pressed': String(RC.show === v), 'data-show': v })))),
+    all.length ? el('div', { class: 'card', style: 'margin-top:16px;padding:8px 16px 16px' },
+      shown.length ? el('div', { class: 'scroll changes', tabindex: 0, role: 'region', 'aria-label': 'Recent changes' }, el('table', {}, el('thead', {}, el('tr', {}, ['', 'When', 'Change', 'What', 'Cycle or day', 'Before', 'After'].map(h => el('th', {}, h)))), el('tbody', {}, list.map(row)))) : el('p', { class: 'soft', style: 'padding:12px 0' }, 'None of these.'),
+      shown.length > list.length ? button(`Show older changes (${shown.length - list.length} more)`, () => { RC.limit += 100; render(); }, { class: 'link', style: 'margin:10px 0 0' }) : null,
+      el('div', { class: 'actions', style: 'margin-top:14px' }, go, none, status),
+      el('p', { class: 'small soft', style: 'margin-top:8px' }, 'Ticking a change also ticks the later changes to the same entry, because restoring takes it back to how it was before them all.'))
+      : el('p', { class: 'card soft', style: 'margin-top:16px' }, 'No changes yet.'),
+    el('p', { class: 'soft', style: 'margin-top:16px' }, 'Need everything as it was on a certain day? Use ', button('Settings › Restore a backup', () => restoreList(), { class: 'link', style: 'font-size:inherit' }), '. The app makes a backup every day.')];
+  state(); return out;
 }
 
 /* ---------- Progress ---------- */
@@ -1293,7 +1473,7 @@ async function settings() {
   };
   if (Store.open) {
     const name = el('input', { id: 'dname', value: Store.prefs.device, maxlength: 40 }), status = el('p', { class: 'small soft', role: 'status' });
-    const last = async () => { try { const b = (await Store.backups())[0]; status.textContent = b ? `Last backup: ${fmt(b.day)}. The app also makes one each week.` : 'No backups yet.'; } catch (e) { status.textContent = explain(e); } };
+    const last = async () => { try { const b = (await Store.backups())[0]; status.textContent = b ? `Last backup: ${fmt(b.day)}. The app also makes one each day.` : 'No backups yet.'; } catch (e) { status.textContent = explain(e); } };
     const rename = async () => { const n = name.value.trim(); if (!n || n === Store.prefs.device) { name.value = Store.prefs.device; return; } const was = Store.prefs.device; Store.setPref('device', n); if (!await write([])) { Store.setPref('device', was); name.value = was; } };
     parts.push(el('div', {}, el('label', { for: 'dname' }, 'Name of this device'), name),
       el('div', {}, el('span', { class: 'lab' }, 'Your data'), el('p', { class: 'small soft', style: 'margin-bottom:8px' }, `Folder: ${Store.folder}. This device saves to ${Store.ownName()}.`),
@@ -1393,15 +1573,17 @@ function notice() {
 /* ---------- Start ---------- */
 const VIEWS = { Today: todayView, Progress: progressView, History: historyView, Weight: weightView, Exercises: exercisesView };
 const go = v => leave(() => { view = v; P.open = false; wEdit = null; render(); scrollTo(0, 0); });
+const VIEW = () => view === 'Changes' ? changesView : VIEWS[view];        // Recent changes is part of History
 function render() {
   if (shownDay !== today() && !formId && !editing) here = null;        // a new day starts on the next exercise
   formId = null; shownDay = today();
-  $('#nav').replaceChildren(...Object.keys(VIEWS).map(v => button(v, () => go(v), { 'aria-current': v === view ? 'page' : null })));
-  $('#main').replaceChildren(...VIEWS[view]().filter(Boolean)); undoButton();
+  $('#nav').replaceChildren(...Object.keys(VIEWS).map(v => button(v, () => go(v), { 'aria-current': v === view || v === 'History' && view === 'Changes' ? 'page' : null })));
+  $('#main').replaceChildren(...VIEW()().filter(Boolean)); undoButton();
 }
+const backupToday = () => Store.daily().catch(e => toast('Today’s backup could not be made. ' + explain(e), null, true));
 function start() {
   here = editing = null; sync(); render(); notice();
-  Store.weekly().catch(e => toast('The weekly backup could not be made. ' + explain(e), null, true));
+  backupToday();
 }
 // Picks up changes from other devices when you come back to the window
 async function look(always) {
@@ -1409,6 +1591,7 @@ async function look(always) {
   let changed; try { changed = await Store.refresh(); } catch (e) { return toast(explain(e), null, true); }
   if (changed) sync();
   notice();
+  if (shownDay !== today()) backupToday();
   if ($('#dlg').open || busy) return;
   const p = Core.spot(M, here), old = formId && (formId !== `e|${p?.n}|${p?.x.key}` || !!p.c?.c[p.x.key]);       // the boxes on screen are for an exercise that has moved on
   if (edited() || old && worth(Store.drafts()[formId]) || $('#kg')?.value) return;          // keep what is being typed on screen
