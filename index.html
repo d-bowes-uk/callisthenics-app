@@ -172,7 +172,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='6.0';
+const VERSION='6.1';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -448,6 +448,16 @@ const Core = (() => {
 
   // Sessions in each week (key: the Monday, in ms) and in each year. A week counts for the year that has most of its days. Skipped exercises and undated cycles do not count.
   const monday = t => t - ((t / DAY + 3) % 7) * DAY, weekYear = w => new Date(w + 3 * DAY).getUTCFullYear();
+  /* Old backups thinned out (v6.1, David): every backup of the past 14 days, then the newest of each week (Monday to Sunday) up to 3 months old,
+     then the newest of each month. list: [{ name, day: 'YYYY-MM-DD', at }]. Returns the names to remove. The newest backup is always kept. */
+  const thin = (list, today) => {
+    const seen = new Set(), out = [];
+    for (const b of [...list].sort((x, y) => x.at + x.name < y.at + y.name ? 1 : -1)) {
+      const age = (ms(today) - ms(b.day)) / DAY, key = age < 14 ? b.name : age < 91 ? 'w' + monday(ms(b.day)) : 'm' + b.day.slice(0, 7);
+      if (seen.has(key)) out.push(b.name); else seen.add(key);
+    }
+    return out;
+  };
   function sessions(m) {
     const weeks = {}, years = {};
     for (const c of m.cycles) if (!c.e) for (const e of Object.values(c.c)) if (e.d && !e.skip) { const w = monday(ms(e.d)), y = weekYear(w); weeks[w] = (weeks[w] || 0) + 1; years[y] = (years[y] || 0) + 1; }
@@ -468,7 +478,7 @@ const Core = (() => {
     return Array.from({ length: n + 1 }, (_, k) => { const t = start + Math.round((last - start) / DAY * k / n) * DAY; return [t, at(t)]; });
   }
 
-  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, renames, deleted, changes, netChanges, bulk, undoChanges, undoLines, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth, neckRows, neckText, rung };
+  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, renames, deleted, changes, netChanges, bulk, undoChanges, undoLines, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, thin, sessions, smooth, neckRows, neckText, rung };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -619,8 +629,17 @@ const Store = (() => {
   const daily = async () => {
     if (problem) return null;
     const last = (await backups())[0];
-    return last && last.day === Core.iso(new Date()) ? null : backup();
+    const made = last && last.day === Core.iso(new Date()) ? null : await backup();
+    await thin().catch(() => {});        // a backup that can't be removed now is tried again next time
+    return made;
   };
+  // Removes the old backups that Core.thin no longer keeps. Only after today's backup is safely made.
+  const thin = () => locked(async () => {
+    const d = await maybe(dir.getDirectoryHandle('Backups')), list = await backups();
+    if (!d || list[0]?.day !== Core.iso(new Date())) return 0;
+    let n = 0; for (const name of Core.thin(list, Core.iso(new Date()))) { await d.removeEntry(name); n++; }
+    return n;
+  });
 
   /* Puts back this device's file or the spreadsheet history, from this window's copy or the newest backup that has it. The damaged file is kept in Backups. */
   const canRepair = name => name === ownName() || name === HISTORY;
@@ -643,7 +662,7 @@ const Store = (() => {
   });
 
   return {
-    HISTORY, prefs, setPref, drafts, setDraft, rememberedFolder, inspect, connect, reopen, refresh: () => locked(refresh), save, backup, backups, openBackup, daily, repair, canRepair, ownName,
+    HISTORY, prefs, setPref, drafts, setDraft, rememberedFolder, inspect, connect, reopen, refresh: () => locked(refresh), save, backup, backups, openBackup, daily, thin, repair, canRepair, ownName,
     supported: () => 'showDirectoryPicker' in window,
     get folder() { return dir?.name; }, get map() { return map; }, get imported() { return imported; }, get problem() { return problem; }, get damaged() { return damaged; }, get open() { return !!dir; },
   };
@@ -1278,10 +1297,12 @@ function changesView() {
   const count = el('span', { role: 'status' }), go = button('', () => undo(lines.filter(l => RC.ticked.has(l.id)), `Restored ${many(RC.ticked.size)}.`), { class: 'primary' });
   // Tick all (v5.6) ticks every line on the screen that has something to restore
   const all = button('Tick all', () => { list.flatMap(x => x.group || [x]).filter(canTick).forEach(l => RC.ticked.add(l.id)); state(); });
-  const bar = el('div', { class: 'actions rcbar' }, count, go, all, button('Untick all', () => { RC.ticked.clear(); state(); }));
+  const none = button('Untick all', () => { RC.ticked.clear(); state(); });
+  const bar = el('div', { class: 'actions rcbar' }, count, go, all, none);
   const state = () => {
     for (const [b, ls] of boxes) { const k = ls.filter(l => RC.ticked.has(l.id)).length; b.checked = k === ls.length; b.indeterminate = k > 0 && k < ls.length; }
-    const n = RC.ticked.size; bar.hidden = !n; all.disabled = list.flatMap(x => x.group || [x]).filter(canTick).every(l => RC.ticked.has(l.id)); count.textContent = `${many(n)} ticked`; go.textContent = `Restore ${n} ticked`;
+    // The bar always shows when a line can be ticked; its buttons are greyed out when they would do nothing (David, v6.1)
+    const n = RC.ticked.size; bar.hidden = !boxes.length; go.disabled = none.disabled = !n; all.disabled = list.flatMap(x => x.group || [x]).filter(canTick).every(l => RC.ticked.has(l.id)); count.textContent = n ? `${many(n)} ticked` : 'No entries ticked'; go.textContent = `Restore ${n} ticked`;
   };
   const box = (ls, label) => { ls = ls.filter(canTick); if (!ls.length) return null; const b = el('input', { type: 'checkbox', 'aria-label': 'Tick: ' + label, onchange: e => { ls.forEach(l => RC.ticked[e.target.checked ? 'add' : 'delete'](l.id)); state(); } }); boxes.push([b, ls]); return b; };
   const before = l => l.before ? versionText(l.id, l.before) : el('span', { class: 'soft' }, '(none)'), after = l => l.kind === 'same' ? el('span', { class: 'soft' }, 'Same as Before') : l.after ? versionText(l.id, l.after) : el('span', { class: 'soft' }, 'Deleted');
@@ -1308,7 +1329,7 @@ function changesView() {
     el('div', { class: 'card', style: 'margin-top:16px;padding:8px 16px 16px' },
       shown.length ? el('div', { class: 'scroll changes', tabindex: 0, role: 'region', 'aria-label': 'Recent changes' }, el('table', {}, el('colgroup', {}, ['tick', 'when', 'kind', 'what', 'where', 'before', 'now', 'act'].map(c => el('col', { class: 'c-' + c }))), el('thead', {}, el('tr', {}, ['', 'When', 'Change', 'What', 'Cycle or day', 'Before', 'Now', ''].map(h => el('th', {}, h)))), el('tbody', {}, list.flatMap(x => x.group ? group(x) : [row(x)])))) : el('p', { class: 'soft', style: 'padding:12px 0' }, lines.length ? 'None of these.' : 'No changes in this period.'),
       shown.length > list.length ? button(`Show more (${shown.length - list.length})`, () => { RC.limit += 100; render(); }, { class: 'link', style: 'margin:10px 0 0' }) : null, bar),
-    el('p', { class: 'soft', style: 'margin-top:16px' }, 'Need everything as it was on a certain day? Use ', button('Settings › Restore a backup', () => restoreList(), { class: 'link', style: 'font-size:inherit' }), '. The app makes a backup every day.')];
+    el('p', { class: 'soft', style: 'margin-top:16px' }, 'Need everything as it was on a certain day? Use ', button('Settings › Restore a backup', () => restoreList(), { class: 'link', style: 'font-size:inherit' }), '. The app makes a backup every day and keeps fewer as they get older.')];
   state(); return out;
 }
 
@@ -1427,6 +1448,14 @@ function neckView(x, can, gone) {
 
 /* ---------- Weight ---------- */
 let wd = 0, wEdit = null;        // wEdit: the weigh-in being changed in the form, { d, kg }
+let wOpen = false, wScroll = 0;        // Show all weigh-ins stays open, and keeps its place, while you stay on Weight (David, v6.1)
+const weighIns = d => {
+  const sc = d.querySelector('.scroll');
+  d.open = wOpen; d.addEventListener('toggle', () => { wOpen = d.open; });
+  sc.addEventListener('scroll', () => { wScroll = sc.scrollTop; });
+  queueMicrotask(() => { sc.scrollTop = wScroll; });        // after render has put it on the page
+  return d;
+};
 function weightView() {
   const from = wd ? ms(today()) - wd * DAY : null, all = M.weight.map(w => ({ d: w.d, y: w.kg, line: 'w' })), pts = all.filter(p => !from || ms(p.d) >= from), last = M.weight.at(-1);
   // A smoothed average that looks about a tenth of the period either side of each day. Everything: a tenth of all the weigh-ins' days, at least two weeks
@@ -1448,7 +1477,7 @@ function weightView() {
           trend && `The line stays at your last weight until the next weigh-in. The dotted curve is a smoothed average of your weight, looking about ${Math.round(half / 7)} weeks either side of each day, so it follows the ups and downs of ${from ? 'this period' : 'all your weigh-ins'}.`,
           M.weight.length > 50 && 'The spreadsheet repeated your weight every day. Here you see only the days it changed.'),
         pts.length ? chart({ points: pts, groups: [{ n: 'w', c: 'var(--s1)' }], trend, stairs: true, lead, breakDays: Infinity, unit: 'kg', from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
-        pts.length ? table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, el('span', { class: 'pmrow' }, change(p), remove(p))]), 'Show all weigh-ins') : null),
+        pts.length ? weighIns(table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, el('span', { class: 'pmrow' }, change(p), remove(p))]), 'Show all weigh-ins')) : null),
       el('form', { class: 'card form', onsubmit: save }, el('h2', { style: 'margin:0' }, wEdit ? `Edit the weigh-in of ${fmt(wEdit.d)}` : 'Add a weigh-in'), el('div', {}, el('label', { for: 'kg' }, 'Weight (kg)'), kg), el('div', {}, el('label', { for: 'wdate' }, 'Day'), dt),
         el('div', { class: 'actions' }, el('button', { class: 'primary' }, 'Save'), wEdit ? button('Cancel', () => { wEdit = null; render(); }) : null)))];
 }
@@ -1578,7 +1607,7 @@ async function fresh() {
 function ask(...kids) { const d = $('#dlg'); d.replaceChildren(el('div', { class: 'form' }, kids)); d.setAttribute('closedby', 'any'); if (!d.open) d.showModal(); d.scrollTop = 0; d.querySelector('.actions button:last-child').focus(); }
 async function restoreList() {
   const msg = el('p', { class: 'alert', role: 'alert' }), list = el('div', { class: 'picks' });
-  ask(el('div', {}, el('h2', { style: 'margin:0 0 4px' }, 'Restore a backup'), el('p', { class: 'small soft' }, 'Choose one to see what would change. Nothing happens yet.')), list, msg, el('div', { class: 'actions' }, button('Back', settings)));
+  ask(el('div', {}, el('h2', { style: 'margin:0 0 4px' }, 'Restore a backup'), el('p', { class: 'small soft' }, 'Choose one to see what would change. Nothing happens yet.'), el('p', { class: 'small soft' }, 'Kept: every backup from the past 2 weeks, then one a week up to 3 months old, then one a month. Older ones are removed by themselves.')), list, msg, el('div', { class: 'actions' }, button('Back', settings)));
   let all; try { all = await Store.backups(); } catch (e) { msg.textContent = explain(e); return; }
   if (!all.length) { msg.textContent = 'No backups yet.'; return; }
   const rows = all.map((b, k) => { const info = el('div', { class: 'small soft' }, k ? '' : 'Newest'), see = button('See changes', () => restoreAsk(b), { 'aria-label': `See changes, ${at(b)}` }); list.append(el('div', { class: 'row' }, el('div', {}, el('b', {}, at(b)), info), see)); return { b, k, info, see }; });
@@ -1679,7 +1708,7 @@ function notice() {
 
 /* ---------- Start ---------- */
 const VIEWS = { Today: todayView, Progress: progressView, History: historyView, Weight: weightView, Exercises: exercisesView };
-const go = v => leave(() => { view = v; P.open = false; wEdit = null; render(); scrollTo(0, 0); });
+const go = v => leave(() => { view = v; P.open = false; wEdit = null; wOpen = false; wScroll = 0; render(); scrollTo(0, 0); });
 const VIEW = () => view === 'Changes' ? changesView : VIEWS[view];        // Recent changes is part of History
 function render() {
   if (shownDay !== today() && !formId && !editing) here = null;        // a new day starts on the next exercise
