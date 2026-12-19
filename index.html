@@ -158,6 +158,9 @@ dialog:has(.neckform){width:min(720px,92vw)}
 .rcbar{position:sticky;bottom:0;z-index:2;background:var(--card);margin:10px -16px -16px;padding:12px 16px;border-top:1px solid var(--line);border-radius:0 0 14px 14px}.rcbar[hidden]{display:none}
 .changes td:last-child{text-align:right}.changes td button{padding:4px 12px;white-space:nowrap}.changes td small{display:block}
 .changes tr.bulk td{background:var(--page)}.changes tr.sub td:first-child{padding-left:20px}
+/* v6.0: fixed column widths, so the columns don't move when the period or Show changes. Before and Now share what is left */
+.changes table{table-layout:fixed;min-width:78em}.changes td{overflow-wrap:break-word}
+.changes .c-tick{width:2.75em}.changes .c-when{width:8.5em}.changes .c-kind{width:10em}.changes .c-what{width:10em}.changes .c-where{width:7.5em}.changes .c-act{width:14.5em}
 .versions .vt{display:flex;align-items:center;gap:8px}.versions .q{width:24px;height:24px;font-style:italic;font-family:Georgia,serif}.versions .about{margin:4px 0 6px}
 </style>
 </head>
@@ -169,7 +172,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='5.9';
+const VERSION='6.0';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1303,7 +1306,7 @@ function changesView() {
     el('div', { class: 'rcgrid' }, el('span', { class: 'lab' }, 'Period'), el('div', { class: 'chips' }, PERIODS_RC.map(([v, name]) => button(name, () => { if (RC.period !== v) RC.ticked.clear(); RC.period = v; RC.limit = 100; render(); $(`[data-period="${v}"]`)?.focus(); }, { 'aria-pressed': String(RC.period === v), 'data-period': v })), el('label', { for: 'since', class: 'soft', style: 'font-weight:400;margin:0 0 0 8px;align-self:center' }, 'or since:'), date),
       el('span', { class: 'lab' }, 'Show'), el('div', { class: 'chips' }, SHOW.map(([v, name]) => button(name, () => { RC.show = v; render(); $(`[data-show="${v}"]`)?.focus(); }, { 'aria-pressed': String(RC.show === v), 'data-show': v })))),
     el('div', { class: 'card', style: 'margin-top:16px;padding:8px 16px 16px' },
-      shown.length ? el('div', { class: 'scroll changes', tabindex: 0, role: 'region', 'aria-label': 'Recent changes' }, el('table', {}, el('thead', {}, el('tr', {}, ['', 'When', 'Change', 'What', 'Cycle or day', 'Before', 'Now', ''].map(h => el('th', {}, h)))), el('tbody', {}, list.flatMap(x => x.group ? group(x) : [row(x)])))) : el('p', { class: 'soft', style: 'padding:12px 0' }, lines.length ? 'None of these.' : 'No changes in this period.'),
+      shown.length ? el('div', { class: 'scroll changes', tabindex: 0, role: 'region', 'aria-label': 'Recent changes' }, el('table', {}, el('colgroup', {}, ['tick', 'when', 'kind', 'what', 'where', 'before', 'now', 'act'].map(c => el('col', { class: 'c-' + c }))), el('thead', {}, el('tr', {}, ['', 'When', 'Change', 'What', 'Cycle or day', 'Before', 'Now', ''].map(h => el('th', {}, h)))), el('tbody', {}, list.flatMap(x => x.group ? group(x) : [row(x)])))) : el('p', { class: 'soft', style: 'padding:12px 0' }, lines.length ? 'None of these.' : 'No changes in this period.'),
       shown.length > list.length ? button(`Show more (${shown.length - list.length})`, () => { RC.limit += 100; render(); }, { class: 'link', style: 'margin:10px 0 0' }) : null, bar),
     el('p', { class: 'soft', style: 'margin-top:16px' }, 'Need everything as it was on a certain day? Use ', button('Settings › Restore a backup', () => restoreList(), { class: 'link', style: 'font-size:inherit' }), '. The app makes a backup every day.')];
   state(); return out;
