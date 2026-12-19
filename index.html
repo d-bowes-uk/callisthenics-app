@@ -169,7 +169,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='5.6';
+const VERSION='5.7';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1553,10 +1553,35 @@ async function restoreList() {
 const KINDS = [[/^[eo]\|/, 'entry', 'entries'], [/^w\|/, 'weigh-in', 'weigh-ins'], [/^x\|/, 'exercise', 'exercises'], [/^c\|/, 'cycle note or date', 'cycle notes or dates'], [/^s\|/, 'list of quick tags', 'lists of quick tags']];
 // For example: 2 entries and 1 weigh-in
 const counted = ids => { const t = KINDS.map(([r, one, many]) => [ids.filter(i => r.test(i)).length, one, many]).filter(([n]) => n).map(([n, one, many]) => `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`); return t.length > 1 ? t.slice(0, -1).join(', ') + ' and ' + t.at(-1) : t[0]; };
+// What a restore changes, one line each (v5.7): which entry or weigh-in, and how it is now → how it will be. A long list shows the first few.
+const FEW = 6;
+function restoreItems(plan, then) {
+  const now = Store.map, byDay = id => { const r = then.get(id) || now.get(id), [k, a] = id.split('|'); return k === 'w' ? a : k === 'e' ? r?.d || M.cycles.find(c => c.n === +a)?.d || '' : ''; };
+  const newest = ids => [...ids].sort((a, b) => byDay(b).localeCompare(byDay(a)));
+  const other = (id, r) => {        // exercises, cycles and quick tags: no sets to show
+    const [k, a] = id.split('|');
+    const c = k === 'c' && M.cycles.find(c => c.n === +a);
+    return k === 'x' ? `${r?.name || M.ex.find(x => x.key === a)?.name || a} (the exercise itself)` : k === 'c' ? `Cycle ${a}${c?.d ? ', ' + dayShort(c.d) : ''} (its note or date)` : k === 's' ? 'Your list of quick tags' : id;
+  };
+  const item = (id, what) => {
+    const a = then.get(id), b = now.get(id), r = what === 'gone' ? b : a;
+    if (!/^[eow]\|/.test(id)) return other(id, r) + (what === 'back' ? ': comes back' : what === 'gone' ? ': removed (not in this backup)' : ': changes back');
+    const { name, where } = subject(id, r), head = `${name}, ${where}: `;
+    if (what === 'back') return head + `comes back (${versionText(id, a)})`;
+    if (what === 'gone') return head + `removed (${versionText(id, b)}, not in this backup)`;
+    const was = subject(id, b).where, x = versionText(id, b), y = versionText(id, a);
+    return head + (x !== y ? `${x} → ${y}` : was !== where ? `day ${was} → ${where}` : 'a detail that isn’t shown here changes back') + (x !== y && was !== where ? ` (day ${was} → ${where})` : '');
+  };
+  const all = [...newest(plan.back).map(id => item(id, 'back')), ...newest(plan.changed).map(id => item(id, 'changed')), ...newest(plan.gone).map(id => item(id, 'gone'))];
+  const ul = el('ul', { class: 'restore' }), fill = n => ul.replaceChildren(...all.slice(0, n).map(t => el('li', {}, t)));
+  fill(FEW);
+  const more = all.length > FEW ? button(`Show all (${all.length})`, () => { fill(all.length); more.remove(); const li = ul.children[FEW]; li.tabIndex = -1; li.focus(); }, { class: 'link', style: 'justify-self:start' }) : null;
+  return el('div', { class: 'form', style: 'gap:8px' }, el('p', { style: 'margin:0' }, `${counted([...plan.back, ...plan.changed, ...plan.gone])} will change:`), ul, more);
+}
 async function restoreAsk(b, news) {
   const msg = el('p', { class: 'alert', role: 'alert' }, news || ''), back = button('Back', restoreList); let then, plan;
   try { await fresh(); then = await Store.openBackup(b.name); plan = Core.restore(then, Store.map); } catch (e) { return ask(el('h2', { style: 'margin:0' }, 'This backup can’t be restored now'), el('p', {}, explain(e)), el('div', { class: 'actions' }, back)); }
-  const line = (ids, text) => ids.length ? el('li', {}, counted(ids) + text) : null, go = button('Restore this backup', async () => {
+  const go = button('Restore this backup', async () => {
     go.disabled = back.disabled = true; msg.textContent = '';
     try {
       await fresh();
@@ -1569,7 +1594,7 @@ async function restoreAsk(b, news) {
   }, { class: 'primary', disabled: !plan.recs.length });
   const twice = [...then.values()].filter(r => r.alt && !Store.map.get(r.id)?.alt);          // only the newest version comes back, so show the other one
   ask(el('h2', { style: 'margin:0' }, `Go back to ${at(b)}?`),
-    plan.recs.length ? el('ul', {}, line(plan.back, ' will come back, because you deleted them since then'.replace('them', plan.back.length === 1 ? 'it' : 'them')), line(plan.changed, ' will change back to how ' + (plan.changed.length === 1 ? 'it was' : 'they were')), line(plan.gone, ' will be removed, because ' + (plan.gone.length === 1 ? 'it is' : 'they are') + ' not in this backup')) : el('p', {}, 'Nothing would change. Your data is the same as in this backup.'),
+    plan.recs.length ? restoreItems(plan, then) : el('p', {}, 'Nothing would change. Your data is the same as in this backup.'),
     ...twice.map(r => { const x = M.ex.find(x => x.key === r.id.split('|')[2]) || { name: 'An exercise' }; return el('p', { class: 'small' }, `⚠ ${x.name}, ${when(r)}: this backup has two versions. Only the newest one (${cellText(x, r)}) can be restored. The other one is: ${cellText(x, r.alt)}.`); }),
     plan.recs.length ? el('p', { class: 'small soft' }, 'The app makes a backup of today’s data first, and you can undo this afterwards. Your other devices will follow.') : null, msg, el('div', { class: 'actions' }, go, back));
 }
