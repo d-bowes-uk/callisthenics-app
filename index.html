@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.9';
+const VERSION='5.0';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -709,7 +709,7 @@ function undoButton() {
 }
 
 /* ---------- One box per set ---------- */
-function setBoxes(id, onchange, quick) {
+function setBoxes(id, onchange, clear) {
   const row = el('div', { class: 'sets' }), boxes = () => [...row.querySelectorAll('input')];
   let faint = [];
   const typed = () => { onchange(); state(); };
@@ -722,18 +722,15 @@ function setBoxes(id, onchange, quick) {
   };
   // One click copies the faint numbers from last time into the boxes (David, 18 Dec 2026)
   const same = button('Same as last time', () => { fill(faint.length, faint); typed(); boxes()[0].focus(); }, { class: 'setbtn', title: 'Fill the boxes with last time’s numbers' });
-  // Clear empties the boxes again, with no question: "Same as last time" puts the numbers back (David, 19 Dec 2026)
-  const clear = button('Clear', () => { fill(faint.length || 3); typed(); boxes()[0].focus(); }, { class: 'setbtn', title: 'Empty the boxes' });
-  // Both always show on Today. Each is greyed out when it would change nothing.
+  // Both always show on Today. Each is greyed out when it would change nothing. Clear comes from the form, as it empties all of it.
   const state = () => {
     const v = boxes().map(b => b.value);
-    clear.disabled = v.every(s => s === '');
     same.disabled = !faint.length || v.length === faint.length && v.every((s, k) => s === String(faint[k]));
   };
   const fill = (n, vals = []) => {
     row.replaceChildren(
       button('+ Set', () => { add(null, true); typed(); }, { class: 'setbtn', 'aria-label': 'Add a set', title: 'Add a set' }),
-      button('− Set', () => { const b = boxes(); if (b.length > 1) { b.at(-1).parentElement.remove(); typed(); } }, { class: 'setbtn', 'aria-label': 'Remove the last set', title: 'Remove the last set' }), ...(quick ? [same, clear] : []));
+      button('− Set', () => { const b = boxes(); if (b.length > 1) { b.at(-1).parentElement.remove(); typed(); } }, { class: 'setbtn', 'aria-label': 'Remove the last set', title: 'Remove the last set' }), ...(clear ? [same, clear] : []));
     for (let k = 0; k < n; k++) add(vals[k]);
     state();
   };
@@ -920,7 +917,9 @@ function entryForm({ n, x }, id, e, recent) {
     const diff = same && Math.max(...s) - Math.max(...same.s);
     info.textContent = `${s.length} set${s.length > 1 ? 's' : ''}, ${sum(s)}${u} in total, best set ${Math.max(...s)}${u}` + (same ? `: ${diff > 0 ? diff + ' more than' : diff < 0 ? -diff + ' fewer than' : 'same as'} last time` : '');
   };
-  const sets = setBoxes('set', live, true), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
+  // Clear empties everything typed for this exercise, with no question: Undo on the message brings it all back (David, 19 Dec 2026)
+  const wipe = button('Clear', () => clear(), { class: isDone ? '' : 'setbtn', title: 'Clear everything typed for this exercise' });
+  const sets = setBoxes('set', live, wipe), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
   let chosen = back?.date || null, started = back?.day || null, mine = !!back;       // the day picked, and the day typing began
   const date = el('input', { id: 'date', type: 'date', required: true, value: chosen || started || today(), max: today(), onchange: () => { chosen = date.value || null; } });
   const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(r => r.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 1, placeholder: 'Anything you want to remember' }, back?.note || '');
@@ -931,6 +930,19 @@ function entryForm({ n, x }, id, e, recent) {
   sets.last(prev(variant.value())?.s); if (back?.sets?.some(Boolean)) sets.fill(back.sets.length, back.sets); live();
   const status = el('p', { class: 'small soft' }), say = () => { status.textContent = kept ? 'Kept on this device as you type.' : 'This browser can’t keep unfinished entries. Finish this one before you close the app.'; };
   const typed = () => { const raw = isDone ? [] : sets.raw(); return { sets: raw.some(Boolean) ? raw : [], variant: variant.get(), tags: [...chips.tags], note: note.value, routine: isNeck ? neckKey(neck.get()) : routine.value, ...(isNeck ? { neck: neck.get() } : {}), date: chosen }; };
+  // The form as it is when nothing has been typed. The day stays: today, or the saved entry's day.
+  const blank = d => !worth(d) && d.date === (fix ? e.d : null) && JSON.stringify([d.variant, d.routine]) === usual;
+  const look = () => { wipe.disabled = blank(typed()); };
+  const clear = () => {
+    const was = e ? editing.vals : Store.drafts()[id];
+    if (e) editing.vals = { sets: [], variant: null, tags: [], note: '', date: fix ? e.d : null }; else Store.setDraft(id, null);
+    render(); atBox();
+    toast(`${x.name} cleared.`, () => {
+      if (e ? editing?.id !== id : Store.map.has(id) && !Store.map.get(id).del) return;          // saved or left since, so there is nothing to put back
+      if (e) editing.vals = was; else Store.setDraft(id, was);
+      render(); atBox();
+    });
+  };
   const keep = () => {
     if (!form.isConnected) return;
     const d = typed();
@@ -952,6 +964,7 @@ function entryForm({ n, x }, id, e, recent) {
     if (ok) { scrollTo(0, 0); $('.cycle [aria-current] button')?.focus({ preventScroll: true }); }
     return ok;
   };
+  const both = () => { keep(); look(); };
   const save = () => {
     if (!form.reportValidity()) return false;
     const verb = fix ? 'changed' : 'saved', was = e ? { skip: null } : {};
@@ -962,7 +975,7 @@ function entryForm({ n, x }, id, e, recent) {
     if (!s.length) { info.textContent = fix ? 'Enter at least one set, or delete the entry.' : 'Enter at least one set first.'; sets.focus(); return false; }
     return put({ ...was, s, v: variant.value() }, verb);
   };
-  const form = el('form', { class: 'card form', onsubmit: ev => { ev.preventDefault(); save(); }, oninput: keep, onchange: keep, onclick: keep });
+  const form = el('form', { class: 'card form', onsubmit: ev => { ev.preventDefault(); save(); }, oninput: both, onchange: both, onclick: both });
   if (e) { editing.save = save; if (!editing.first) { editing.vals = typed(); editing.first = JSON.stringify(editing.vals); } } else { formId = id; say(); }
   const about = e ? e.around && fix && 'Estimated from the start of the cycle. Change it if you remember the real day.' : back && date.value !== today() && 'The day you started this. Change it if it’s wrong.';
   form.append(...[
@@ -972,9 +985,10 @@ function entryForm({ n, x }, id, e, recent) {
     chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
     el('div', { class: 'actions' }, el('button', { class: 'primary' }, fix ? 'Save changes' : 'Save'),
       isNeck ? button('Done, no numbers', () => put({ ...(e ? { skip: null } : {}), done: 1, k: null }, fix ? 'changed' : 'saved')) : null,
-      e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')),
+      e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')), isDone ? wipe : null,
       fix ? button('Delete', () => erase({ n, x }, id, base), { class: 'danger', style: 'margin-left:auto' }) : null),
     e ? null : status].flat().filter(Boolean));
+  look();
   return form;
 }
 const when = e => !e.d || e.est ? 'No date' : (e.around ? 'around ' : '') + fmt(e.d);
