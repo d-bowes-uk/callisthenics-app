@@ -62,7 +62,7 @@ label,.lab{display:block;font-weight:600;margin:0 0 4px}
 .ok{color:var(--s1);font-weight:600}.whole{margin-bottom:20px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;font-size:1rem;padding:12px 16px}
 .today{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:20px;align-items:start}
 .form{display:grid;gap:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.sets{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:6px}.sets label{font-weight:400;font-size:.8rem;color:var(--ink2);margin:0}.sets input:not([type=checkbox]){width:76px;font-size:1.5rem;font-weight:600;text-align:center;padding:8px 4px;appearance:textfield;-moz-appearance:textfield}.sets input::-webkit-inner-spin-button{appearance:none;margin:0}.sets input::placeholder{color:var(--axis);font-weight:400}
+.sets{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:6px}.sets label{display:block;font-weight:400;font-size:.8rem;color:var(--ink2);margin:0 0 6px}.sets input:not([type=checkbox]){width:76px;font-size:1.5rem;font-weight:600;text-align:center;padding:8px 4px;appearance:textfield;-moz-appearance:textfield}.sets input::-webkit-inner-spin-button{appearance:none;margin:0}.sets input::placeholder{color:var(--axis);font-weight:400}
 /* Settings: the last row with Done stays in view when the window is low */
 .pair{display:flex;flex-wrap:wrap;gap:16px 32px}.foot{position:sticky;bottom:-24px;margin:0 -24px -24px;padding:12px 24px 24px;background:var(--card);border-radius:0 0 14px 14px}
 fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-weight:600;padding:0;margin-bottom:4px}
@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='5.1';
+const VERSION='5.2';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -887,9 +887,9 @@ function todayView() {
       el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, (x.kind === 'neck' ? recent.slice(0, 3) : recent).map(r => lastTime(x, r))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
 }
 // Deletes a saved entry. Undo brings it back, so there is no question first
-async function erase({ n, x }, id, base) {
+async function erase({ n, x }, id, base, skip) {
   const stay = () => { editing = null; here = { n, key: x.key }; };
-  if (await commit([{ id, del: 1, base }], `${x.name} deleted.`, { saved: stay, undone: stay })) { scrollTo(0, 0); $('.cycle [aria-current] button')?.focus({ preventScroll: true }); }
+  if (await commit([{ id, del: 1, base }], skip ? `${x.name} skip deleted.` : `${x.name} deleted.`, { saved: stay, undone: stay })) { scrollTo(0, 0); $('.cycle [aria-current] button')?.focus({ preventScroll: true }); }
 }
 // A saved entry as plain text, so that looking at it cannot change it
 function savedCard({ n, x }, id, e, open) {
@@ -901,8 +901,9 @@ function savedCard({ n, x }, id, e, open) {
     el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? x.kind === 'neck' ? e.k ? Core.neckRows(e.k).flatMap(([a, b]) => row(a, b, true)) : row('Neck', 'Done, no numbers', true) : row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n)),
     el('div', { class: 'actions' },
       e.alt ? button('Choose a version', () => edit(M.cycles.at(-1), x)) : button(e.skip ? 'Log it after all' : 'Edit', () => { editing = { id }; render(); atBox(); }),
-      e.alt || e.skip ? null : button('Delete', () => erase({ n, x }, id, base), { class: 'danger' }),
-      next ? button('Next: ' + next.name, () => choose(n, next.key), { class: 'link' }) : null));
+      next ? button('Next: ' + next.name, () => choose(n, next.key), { class: 'link' }) : null,
+      // Delete goes last, pushed to the far right like Clear. On a skipped card it removes the skip (David, 19 Dec 2026)
+      e.alt ? null : button('Delete', () => erase({ n, x }, id, base, e.skip), { class: 'danger wipe', title: e.skip ? 'Remove the skip, so this exercise is not done yet' : null })));
 }
 // The boxes, for a new entry or for changing e. A new one is kept on this device as it is typed, a change is not.
 function entryForm({ n, x }, id, e, recent) {
