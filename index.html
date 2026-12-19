@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='4.8';
+const VERSION='4.9';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -709,29 +709,38 @@ function undoButton() {
 }
 
 /* ---------- One box per set ---------- */
-function setBoxes(id, onchange) {
+function setBoxes(id, onchange, quick) {
   const row = el('div', { class: 'sets' }), boxes = () => [...row.querySelectorAll('input')];
   let faint = [];
+  const typed = () => { onchange(); state(); };
   const add = (v, focus) => {
     const k = boxes().length + 1;
-    const b = el('input', { id: id + k, type: 'number', inputmode: 'numeric', min: 1, max: 9999, step: 1, value: v, placeholder: faint[k - 1] ?? '', oninput: onchange,
+    const b = el('input', { id: id + k, type: 'number', inputmode: 'numeric', min: 1, max: 9999, step: 1, value: v, placeholder: faint[k - 1] ?? '', oninput: typed,
       onkeydown: e => { if (e.key !== 'Enter') return; e.preventDefault(); (boxes()[k] || b.closest('form').querySelector('button.primary')).focus(); } });
     const cell = el('div', {}, el('label', { for: id + k }, 'Set ' + k), b);
     row.insertBefore(cell, row.querySelector('.setbtn')); if (focus) b.focus();
   };
   // One click copies the faint numbers from last time into the boxes (David, 18 Dec 2026)
-  const same = button('Same as last time', () => { fill(faint.length, faint); onchange(); boxes()[0].focus(); }, { class: 'setbtn', title: 'Fill the boxes with last time’s numbers' });
+  const same = button('Same as last time', () => { fill(faint.length, faint); typed(); boxes()[0].focus(); }, { class: 'setbtn', title: 'Fill the boxes with last time’s numbers' });
+  // Clear empties the boxes again, with no question: "Same as last time" puts the numbers back (David, 19 Dec 2026)
+  const clear = button('Clear', () => { fill(faint.length || 3); typed(); boxes()[0].focus(); }, { class: 'setbtn', title: 'Empty the boxes' });
+  // Both always show on Today. Each is greyed out when it would change nothing.
+  const state = () => {
+    const v = boxes().map(b => b.value);
+    clear.disabled = v.every(s => s === '');
+    same.disabled = !faint.length || v.length === faint.length && v.every((s, k) => s === String(faint[k]));
+  };
   const fill = (n, vals = []) => {
     row.replaceChildren(
-      button('+ Set', () => { add(null, true); onchange(); }, { class: 'setbtn', 'aria-label': 'Add a set', title: 'Add a set' }),
-      button('− Set', () => { const b = boxes(); if (b.length > 1) { b.at(-1).parentElement.remove(); onchange(); } }, { class: 'setbtn', 'aria-label': 'Remove the last set', title: 'Remove the last set' }), same);
-    same.hidden = !faint.length;
+      button('+ Set', () => { add(null, true); typed(); }, { class: 'setbtn', 'aria-label': 'Add a set', title: 'Add a set' }),
+      button('− Set', () => { const b = boxes(); if (b.length > 1) { b.at(-1).parentElement.remove(); typed(); } }, { class: 'setbtn', 'aria-label': 'Remove the last set', title: 'Remove the last set' }), ...(quick ? [same, clear] : []));
     for (let k = 0; k < n; k++) add(vals[k]);
+    state();
   };
   return {
     row, fill, raw: () => boxes().map(b => b.value), focus: () => boxes()[0].focus(),
     read: () => boxes().filter(b => +b.value > 0).map(b => Math.round(+b.value)),
-    last: a => { faint = a || []; same.hidden = !faint.length; if (boxes().every(b => b.value === '')) fill(faint.length || 3); else boxes().forEach((b, k) => { b.placeholder = faint[k] ?? ''; }); },
+    last: a => { faint = a || []; if (boxes().every(b => b.value === '')) fill(faint.length || 3); else { boxes().forEach((b, k) => { b.placeholder = faint[k] ?? ''; }); state(); } },
   };
 }
 /* ---------- Neck: bands and time for Back and Left/Right; height, distance and time for Front ---------- */
@@ -911,7 +920,7 @@ function entryForm({ n, x }, id, e, recent) {
     const diff = same && Math.max(...s) - Math.max(...same.s);
     info.textContent = `${s.length} set${s.length > 1 ? 's' : ''}, ${sum(s)}${u} in total, best set ${Math.max(...s)}${u}` + (same ? `: ${diff > 0 ? diff + ' more than' : diff < 0 ? -diff + ' fewer than' : 'same as'} last time` : '');
   };
-  const sets = setBoxes('set', live), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
+  const sets = setBoxes('set', live, true), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
   let chosen = back?.date || null, started = back?.day || null, mine = !!back;       // the day picked, and the day typing began
   const date = el('input', { id: 'date', type: 'date', required: true, value: chosen || started || today(), max: today(), onchange: () => { chosen = date.value || null; } });
   const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(r => r.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 1, placeholder: 'Anything you want to remember' }, back?.note || '');
