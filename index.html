@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='5.2';
+const VERSION='5.3';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -762,9 +762,10 @@ function choices(label, vals, v, cls, keep) {
 const line = (text, box) => el('div', { class: 'nrow' }, el('span', { class: 'nlab' }, text), box);
 const changed = ev => ev.target.dispatchEvent(new Event('input', { bubbles: true }));
 // "Last few times": the date in a column on the left, the details as bullets to its right, all in normal weight (David, 18 Dec 2026)
+// The variant shows on every entry, Standard too, when the exercise has more than one variant (David, 19 Dec 2026, v5.3)
 const shortDay = e => !e.d || e.est ? 'No date' : day(ms(e.d), { day: 'numeric', month: 'short', ...(e.d.slice(0, 4) === today().slice(0, 4) ? {} : { year: 'numeric' }) });
 const lastDetails = (x, r) => [...(x.kind === 'neck' ? (rows => rows.length ? rows.map(([a, b]) => `${a}: ${b === 'Not measured' ? 'done, no numbers' : b}`) : ['Done, no numbers'])(Core.neckRows(r.k)) : [ticked(x) ? 'Done' : setsText(x, r)]),
-  r.v !== 'Standard' && r.v, r.g?.join(', '), r.n].filter(Boolean);
+  (r.v !== 'Standard' || variants(x).length > 1) && r.v, r.g?.join(', '), r.n].filter(Boolean);
 const lastTime = (x, r) => el('li', {}, el('span', { class: 'when' }, shortDay(r)), el('ul', {}, lastDetails(x, r).map(t => el('li', {}, t))));
 function neckBoxes(id, k) {
   const part = (key, name) => {
