@@ -169,7 +169,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='5.5';
+const VERSION='5.6';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -287,16 +287,22 @@ const Core = (() => {
     return out.sort((a, b) => b.t - a.t || (a.id < b.id ? -1 : 1));
   }
   /* One line for each entry or weigh-in changed since from (from v5.5), newest first: how it was then (before, null if it was not there)
-     and how it is now (after, null if deleted). t and by are its latest change, n how many changes it had, first the earliest of them,
-     which is the one to undo to bring before back. An entry changed and then put back as it was is left out. */
+     and how it is now (after, null if deleted). t and by are its latest change, n how many changes it had, first the earliest of them.
+     From v5.6 every entry changed in the period has a line, so a longer period never hides a line that a shorter one shows:
+     - a deleted entry always shows as deleted. If it was not there at the start of the period (or was saved before v5.4, when nothing
+       kept the version before), before is its last version, so Restore brings that back.
+     - an entry changed and then put back as it was shows as kind same, with nothing to restore. */
   function netChanges(map, skip, from = 0, vs = versions(map)) {
     const byId = new Map();
     for (const c of changes(map, skip, vs)) if (c.t >= from) {        // newest first, so the first change seen for an id is its latest
       const o = byId.get(c.id);
-      if (o) { o.n++; o.first = c; o.before = c.before; } else byId.set(c.id, { id: c.id, t: c.t, by: c.by, n: 1, first: c, before: c.before, after: c.after });
+      if (o) { o.n++; o.first = c; o.before = c.before; } else byId.set(c.id, { id: c.id, t: c.t, by: c.by, n: 1, first: c, last: c, before: c.before, after: c.after });
     }
-    return [...byId.values()].filter(o => o.before ? !o.after || !same(o.before, o.after) : o.after)
-      .map(o => ({ ...o, kind: o.before ? o.after ? 'edit' : 'del' : o.first.kind === 'back' ? 'back' : 'new' }));
+    return [...byId.values()].map(({ last, ...o }) => {
+      if (!o.after) return { ...o, before: o.before || last.before, kind: 'del' };        // a delete always has the version it removed
+      if (!o.before) return { ...o, kind: o.first.kind === 'back' ? 'back' : 'new' };
+      return { ...o, kind: same(o.before, o.after) ? 'same' : 'edit' };
+    });
   }
   // Lines whose latest change was saved at once with many others, such as a variant renamed in every entry: one group for each such save.
   // A person saves one entry at a time, so BULK or more lines from one device within a second are the app's own change, or a batch restore.
@@ -318,6 +324,9 @@ const Core = (() => {
     }
     return recs;
   }
+
+  // The records that put the chosen lines of netChanges back as they were in before (from v5.6)
+  const undoLines = (map, lines) => undoChanges(map, lines.filter(l => l.kind !== 'same').map(l => ({ id: l.id, t: l.first.t, before: l.before })));
 
   function model(map) {
     const ex = [], cycles = new Map(), weight = [], old = {}; let tags = TAGS;
@@ -423,7 +432,7 @@ const Core = (() => {
     return Array.from({ length: n + 1 }, (_, k) => { const t = start + Math.round((last - start) / DAY * k / n) * DAY; return [t, at(t)]; });
   }
 
-  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, deleted, changes, netChanges, bulk, undoChanges, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth, neckRows, neckText, rung };
+  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, deleted, changes, netChanges, bulk, undoChanges, undoLines, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, sessions, smooth, neckRows, neckText, rung };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -1212,33 +1221,37 @@ function versionsPanel(id, x, now, vs, reopen) {
 // Recent changes (v5.5): one line per entry, how it was at the start of the period and how it is now, with Restore on each line
 const newRC = () => ({ ticked: new Set(), show: 'all', limit: 100, period: 'week', day: null, open: new Set() });
 let RC = newRC();
-const KINDS_SHOWN = { new: ['New', 'new'], back: ['Restored', 'new'], edit: ['Edited', 'edit'], del: ['Deleted', 'del'] };
+const KINDS_SHOWN = { new: ['New', 'new'], back: ['Restored', 'new'], edit: ['Edited', 'edit'], del: ['Deleted', 'del'], same: ['Put back', 'edit'] };
+const canTick = l => l.kind !== 'same';        // changed and put back as it was (v5.6): nothing to restore
 const SHOW = [['all', 'All changes'], ['del', 'Deletes'], ['edit', 'Edits'], ['new', 'New entries']];
 const PERIODS_RC = [['today', 'Today', d => d], ['3', 'Last 3 days', d => d.setDate(d.getDate() - 2)], ['week', 'Last week', d => d.setDate(d.getDate() - 6)], ['2w', 'Last 2 weeks', d => d.setDate(d.getDate() - 13)], ['month', 'Last month', d => d.setMonth(d.getMonth() - 1)], ['all', 'Everything', null]];
 function changesView() {
   const p = PERIODS_RC.find(x => x[0] === RC.period), d = new Date(RC.period === 'day' ? RC.day + 'T00:00' : Date.now()); d.setHours(0, 0, 0, 0); if (p?.[2]) p[2](d);
-  const from = RC.period === 'all' ? 0 : d.getTime(), lines = Core.netChanges(Store.map, Store.imported, from), ids = new Set(lines.map(l => l.id));
+  const from = RC.period === 'all' ? 0 : d.getTime(), lines = Core.netChanges(Store.map, Store.imported, from), ids = new Set(lines.filter(canTick).map(l => l.id));
   for (const id of RC.ticked) if (!ids.has(id)) RC.ticked.delete(id);          // gone since, for example restored
   const shown = Core.bulk(lines.filter(l => RC.show === 'all' || KINDS_SHOWN[l.kind][1] === RC.show)), boxes = [];
+  const list = shown.slice(0, RC.limit);
   const named = l => subject(l.id, l.before || l.after);
   async function undo(ls, text) {
-    const recs = Core.undoChanges(Store.map, ls.map(l => l.first));
+    const recs = Core.undoLines(Store.map, ls);
     if (!recs.length) { toast('Nothing to restore: already as it was.'); return; }
     await commit(recs, text, { saved: () => ls.forEach(l => RC.ticked.delete(l.id)) });
   }
   const many = n => `${n} entr${n === 1 ? 'y' : 'ies'}`;
   const count = el('span', { role: 'status' }), go = button('', () => undo(lines.filter(l => RC.ticked.has(l.id)), `Restored ${many(RC.ticked.size)}.`), { class: 'primary' });
-  const bar = el('div', { class: 'actions rcbar' }, count, go, button('Untick all', () => { RC.ticked.clear(); state(); }));
+  // Tick all (v5.6) ticks every line on the screen that has something to restore
+  const all = button('Tick all', () => { list.flatMap(x => x.group || [x]).filter(canTick).forEach(l => RC.ticked.add(l.id)); state(); });
+  const bar = el('div', { class: 'actions rcbar' }, count, go, all, button('Untick all', () => { RC.ticked.clear(); state(); }));
   const state = () => {
     for (const [b, ls] of boxes) { const k = ls.filter(l => RC.ticked.has(l.id)).length; b.checked = k === ls.length; b.indeterminate = k > 0 && k < ls.length; }
-    const n = RC.ticked.size; bar.hidden = !n; count.textContent = `${many(n)} ticked`; go.textContent = `Restore ${n} ticked`;
+    const n = RC.ticked.size; bar.hidden = !n; all.disabled = list.flatMap(x => x.group || [x]).filter(canTick).every(l => RC.ticked.has(l.id)); count.textContent = `${many(n)} ticked`; go.textContent = `Restore ${n} ticked`;
   };
-  const box = (ls, label) => { const b = el('input', { type: 'checkbox', 'aria-label': 'Tick: ' + label, onchange: e => { ls.forEach(l => RC.ticked[e.target.checked ? 'add' : 'delete'](l.id)); state(); } }); boxes.push([b, ls]); return b; };
-  const before = l => l.before ? versionText(l.id, l.before) : el('span', { class: 'soft' }, '(none)'), after = l => l.after ? versionText(l.id, l.after) : el('span', { class: 'soft' }, 'Deleted');
+  const box = (ls, label) => { ls = ls.filter(canTick); if (!ls.length) return null; const b = el('input', { type: 'checkbox', 'aria-label': 'Tick: ' + label, onchange: e => { ls.forEach(l => RC.ticked[e.target.checked ? 'add' : 'delete'](l.id)); state(); } }); boxes.push([b, ls]); return b; };
+  const before = l => l.before ? versionText(l.id, l.before) : el('span', { class: 'soft' }, '(none)'), after = l => l.kind === 'same' ? el('span', { class: 'soft' }, 'Same as Before') : l.after ? versionText(l.id, l.after) : el('span', { class: 'soft' }, 'Deleted');
   const row = (l, sub) => {
     const { name, where } = named(l), [label, cls] = KINDS_SHOWN[l.kind], gone = !l.before, what = `${label}, ${name}, ${where}`;
     return el('tr', sub ? { class: 'sub' } : {}, el('td', {}, box([l], what)), el('td', { class: 'soft' }, stamp(l.t), l.n > 1 ? el('small', {}, `${l.n} changes`) : null), el('td', {}, el('span', { class: 'badge b-' + cls }, label)), el('td', {}, name), el('td', {}, where),
-      el('td', {}, before(l)), el('td', {}, after(l)), el('td', {}, button(gone ? 'Remove' : 'Restore', () => undo([l], `${name} ${gone ? 'removed' : 'restored'}.`), { 'aria-label': `${gone ? 'Remove' : 'Restore'}: ${what}` })));
+      el('td', {}, before(l)), el('td', {}, after(l)), el('td', {}, !canTick(l) ? null : button(gone ? 'Remove' : 'Restore', () => undo([l], `${name} ${gone ? 'removed' : 'restored'}.`), { 'aria-label': `${gone ? 'Remove' : 'Restore'}: ${what}` })));
   };
   const group = g => {
     const ls = g.group, key = g.by + g.t, open = RC.open.has(key), names = [...new Set(ls.map(l => named(l).name))], eg = ls[0];
@@ -1247,13 +1260,12 @@ function changesView() {
       el('td', {}, names.slice(0, 3).join(', ') + (names.length > 3 ? ` and ${names.length - 3} more` : '')), el('td', {}, many(ls.length)),
       el('td', { colspan: 2, class: 'soft' }, 'For example ', before(eg), ' → ', after(eg)),
       el('td', {}, el('div', { class: 'actions', style: 'flex-wrap:nowrap' }, button(open ? 'Hide' : `Show ${ls.length}`, () => { RC.open[open ? 'delete' : 'add'](key); render(); }, { 'aria-expanded': String(open), 'aria-label': `${open ? 'Hide' : 'Show'}: ${what}` }),
-        button('Restore all', () => undo(ls, `Restored ${many(ls.length)}.`), { 'aria-label': 'Restore all: ' + what })))),
+        ls.some(canTick) ? button('Restore all', () => undo(ls, `Restored ${many(ls.filter(canTick).length)}.`), { 'aria-label': 'Restore all: ' + what }) : null))),
       ...(open ? ls.map(l => row(l, true)) : [])];
   };
-  const list = shown.slice(0, RC.limit);
   const date = el('input', { type: 'date', id: 'since', max: today(), value: RC.period === 'day' ? RC.day : '', style: 'width:auto', onchange: e => { if (!e.target.value) return; RC.period = 'day'; RC.day = e.target.value; render(); $('#since')?.focus(); } });
   const out = [button('‹ History', () => { view = 'History'; render(); scrollTo(0, 0); }, { class: 'link backl' }), el('h1', {}, 'Recent changes'),
-    el('p', { class: 'soft', style: 'margin:6px 0 16px' }, 'Your latest change to each entry and weigh-in, newest first. Restore puts it back as it was in Before. To restore several at once, tick them. Restoring can be undone.'),
+    el('p', { class: 'soft', style: 'margin:6px 0 16px' }, 'Every entry and weigh-in changed in this period, newest first. Restore puts it back as it was in Before. To restore several at once, tick them. Restoring can be undone.'),
     el('div', { class: 'rcgrid' }, el('span', { class: 'lab' }, 'Period'), el('div', { class: 'chips' }, PERIODS_RC.map(([v, name]) => button(name, () => { RC.period = v; RC.limit = 100; render(); $(`[data-period="${v}"]`)?.focus(); }, { 'aria-pressed': String(RC.period === v), 'data-period': v })), el('label', { for: 'since', class: 'soft', style: 'font-weight:400;margin:0 0 0 8px;align-self:center' }, 'or since:'), date),
       el('span', { class: 'lab' }, 'Show'), el('div', { class: 'chips' }, SHOW.map(([v, name]) => button(name, () => { RC.show = v; render(); $(`[data-show="${v}"]`)?.focus(); }, { 'aria-pressed': String(RC.show === v), 'data-show': v })))),
     el('div', { class: 'card', style: 'margin-top:16px;padding:8px 16px 16px' },
