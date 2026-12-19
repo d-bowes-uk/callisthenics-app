@@ -77,7 +77,7 @@ fieldset{border:0;margin:0;padding:0;min-width:0}legend{font-weight:600;padding:
 .where{padding:14px 16px;border:1px solid var(--line,#ccc);border-radius:10px;display:grid;gap:10px}
 .where p{margin:0}
 .where code{font:inherit;font-weight:700;user-select:all}
-.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.actions .wipe{margin-left:auto}
 .filters{display:flex;gap:14px;flex-wrap:wrap;align-items:end;margin:16px 0}.filters>div{min-width:150px}
 .switch{display:flex;align-items:center;gap:8px;font-weight:600;padding:9px 0;margin:0}.switch input{width:20px;height:20px;accent-color:var(--btn)}
 .tiles{display:flex;gap:40px;flex-wrap:wrap;margin-bottom:14px}.tiles b{display:block;font-size:1.7rem;line-height:1.2;font-weight:600}
@@ -156,7 +156,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='5.0';
+const VERSION='5.1';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -709,7 +709,7 @@ function undoButton() {
 }
 
 /* ---------- One box per set ---------- */
-function setBoxes(id, onchange, clear) {
+function setBoxes(id, onchange, withSame) {
   const row = el('div', { class: 'sets' }), boxes = () => [...row.querySelectorAll('input')];
   let faint = [];
   const typed = () => { onchange(); state(); };
@@ -722,7 +722,7 @@ function setBoxes(id, onchange, clear) {
   };
   // One click copies the faint numbers from last time into the boxes (David, 18 Dec 2026)
   const same = button('Same as last time', () => { fill(faint.length, faint); typed(); boxes()[0].focus(); }, { class: 'setbtn', title: 'Fill the boxes with last time’s numbers' });
-  // Both always show on Today. Each is greyed out when it would change nothing. Clear comes from the form, as it empties all of it.
+  // It always shows on Today, greyed out when it would change nothing. Clear sits at the end of the Save row, as it empties the whole form (David, 19 Dec 2026).
   const state = () => {
     const v = boxes().map(b => b.value);
     same.disabled = !faint.length || v.length === faint.length && v.every((s, k) => s === String(faint[k]));
@@ -730,7 +730,7 @@ function setBoxes(id, onchange, clear) {
   const fill = (n, vals = []) => {
     row.replaceChildren(
       button('+ Set', () => { add(null, true); typed(); }, { class: 'setbtn', 'aria-label': 'Add a set', title: 'Add a set' }),
-      button('− Set', () => { const b = boxes(); if (b.length > 1) { b.at(-1).parentElement.remove(); typed(); } }, { class: 'setbtn', 'aria-label': 'Remove the last set', title: 'Remove the last set' }), ...(clear ? [same, clear] : []));
+      button('− Set', () => { const b = boxes(); if (b.length > 1) { b.at(-1).parentElement.remove(); typed(); } }, { class: 'setbtn', 'aria-label': 'Remove the last set', title: 'Remove the last set' }), ...(withSame ? [same] : []));
     for (let k = 0; k < n; k++) add(vals[k]);
     state();
   };
@@ -918,8 +918,9 @@ function entryForm({ n, x }, id, e, recent) {
     info.textContent = `${s.length} set${s.length > 1 ? 's' : ''}, ${sum(s)}${u} in total, best set ${Math.max(...s)}${u}` + (same ? `: ${diff > 0 ? diff + ' more than' : diff < 0 ? -diff + ' fewer than' : 'same as'} last time` : '');
   };
   // Clear empties everything typed for this exercise, with no question: Undo on the message brings it all back (David, 19 Dec 2026)
-  const wipe = button('Clear', () => clear(), { class: isDone ? '' : 'setbtn', title: 'Clear everything typed for this exercise' });
-  const sets = setBoxes('set', live, wipe), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
+  // It goes last in the Save row, pushed to the far right, away from Save (David, 19 Dec 2026)
+  const wipe = button('Clear', () => clear(), { class: 'wipe', title: 'Clear everything typed for this exercise' });
+  const sets = setBoxes('set', live, true), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
   let chosen = back?.date || null, started = back?.day || null, mine = !!back;       // the day picked, and the day typing began
   const date = el('input', { id: 'date', type: 'date', required: true, value: chosen || started || today(), max: today(), onchange: () => { chosen = date.value || null; } });
   const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(r => r.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 1, placeholder: 'Anything you want to remember' }, back?.note || '');
@@ -985,8 +986,8 @@ function entryForm({ n, x }, id, e, recent) {
     chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
     el('div', { class: 'actions' }, el('button', { class: 'primary' }, fix ? 'Save changes' : 'Save'),
       isNeck ? button('Done, no numbers', () => put({ ...(e ? { skip: null } : {}), done: 1, k: null }, fix ? 'changed' : 'saved')) : null,
-      e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')), isDone ? wipe : null,
-      fix ? button('Delete', () => erase({ n, x }, id, base), { class: 'danger', style: 'margin-left:auto' }) : null),
+      e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')), wipe,
+      fix ? button('Delete', () => erase({ n, x }, id, base), { class: 'danger' }) : null),
     e ? null : status].flat().filter(Boolean));
   look();
   return form;
