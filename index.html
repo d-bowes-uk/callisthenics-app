@@ -61,6 +61,10 @@ label,.lab{display:block;font-weight:600;margin:0 0 4px}
 .saved{display:grid;gap:14px}.saved h2{margin:0}.saved dl{margin:0;display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px 24px;align-items:baseline}.saved dt{color:var(--ink2)}.saved dd{margin:0;overflow-wrap:anywhere}.saved dd.big{font-size:1.5rem;font-weight:600;line-height:1.3}.saved .link{margin-left:8px;font-size:1rem}
 .ok{color:var(--s1);font-weight:600}.whole{margin-bottom:20px;display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;font-size:1rem;padding:12px 16px}
 .today{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(0,1fr);gap:20px;align-items:start}
+.side{display:grid;gap:20px;align-content:start}        /* Last few times, with the streak card under it (v6.3) */
+.streak p{font-size:1.05rem}.streak b{font-weight:600}
+.days{list-style:none;margin:14px 0 2px;padding:0;display:flex;flex-wrap:wrap;gap:5px}.days li{width:14px;height:14px;border-radius:3px;background:var(--s1)}.days .rest{background:none;border:1.5px solid var(--axis)}.days .now{background:color-mix(in srgb,var(--s1) 25%,var(--card))}        /* blue exercised, outlined rest, pale blue today until something is saved (David, 20 Dec 2026) */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .form{display:grid;gap:16px}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 .sets{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-bottom:6px}.sets label{display:block;font-weight:400;font-size:.8rem;color:var(--ink2);margin:0 0 6px}.sets input:not([type=checkbox]){width:76px;font-size:1.5rem;font-weight:600;text-align:center;padding:8px 4px;appearance:textfield;-moz-appearance:textfield}.sets input::-webkit-inner-spin-button{appearance:none;margin:0}.sets input::placeholder{color:var(--axis);font-weight:400}
 /* Settings: the last row with Done stays in view when the window is low */
@@ -92,7 +96,7 @@ table{border-collapse:collapse;width:100%;font-size:.875rem}th,td{text-align:lef
 .picks{max-height:50vh;overflow:auto}#dlg ul{margin:0;padding-left:20px;display:grid;gap:6px}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line)}.row:first-of-type{border:0}.row>:first-child{flex:1 1 8rem;min-width:0}
 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
-dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog[closedby]{width:min(780px,92vw)}/* Settings */dialog:has(.entries){width:min(720px,92vw)}dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog[closedby]{width:min(780px,92vw)}dialog:has(.settings){width:min(980px,92vw)}/* Settings: wide enough for the Undo message, Motivators and rest days on one row, so it fits a laptop screen (v6.3) */dialog:has(.entries){width:min(720px,92vw)}dialog::backdrop{background:rgba(0,0,0,.4)}
 .flag{background:var(--warn);border-radius:8px;padding:8px 12px;font-size:.875rem}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--page);border-radius:10px;padding:10px 12px 10px 18px;display:flex;gap:16px;align-items:center;z-index:9;max-width:92vw}#toast button{background:none;color:inherit;border-color:currentColor;padding:4px 12px}
 #toast{overflow:hidden;width:max-content}#toast button{flex:none}#toast .shut{border:0;padding:0;width:36px;height:36px;margin:-4px -4px -4px -10px;display:grid;place-items:center}.shut svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}#toast .shut:hover{background:color-mix(in srgb,currentColor 18%,transparent)}
@@ -172,7 +176,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='6.2';
+const VERSION='6.3';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -463,6 +467,25 @@ const Core = (() => {
     for (const c of m.cycles) if (!c.e) for (const e of Object.values(c.c)) if (e.d && !e.skip) { const w = monday(ms(e.d)), y = weekYear(w); weeks[w] = (weeks[w] || 0) + 1; years[y] = (years[y] || 0) + 1; }
     return { weeks, years };
   }
+  /* Streaks (v6.3, David, 20 Dec 2026). An exercise day is any day with an exercise saved (a skip is not one). Every other day is a rest day, with no exceptions.
+     A streak breaks on the rest day that makes more than `allowed` rest days in the last 14 days (that day included), counting only days since the streak began;
+     it is then 0, and the next exercise day starts it again at 1. Its length counts exercise days only. Today is not a rest day until it is over.
+     Days before STREAKS (when David started using the app) do not count: the spreadsheet's days are estimates. */
+  const STREAKS = '2026-12-16';
+  function streaks(m, today, allowed = 2) {
+    const done = new Set();
+    for (const c of m.cycles) if (!c.e) for (const e of Object.values(c.c)) if (e.d && !e.skip && e.d >= STREAKS) done.add(e.d);
+    let now = 0, since = null, rests = [], best = 0, bestFrom = null, bestTo = null;
+    for (let t = ms(STREAKS); t <= ms(today); t += DAY) {
+      const d = new Date(t).toISOString().slice(0, 10);
+      if (done.has(d)) { if (!now) { since = d; rests = []; } if (++now >= best) { best = now; bestFrom = since; bestTo = d; } }
+      else if (now && d !== today) { rests = rests.filter(r => r > t - 14 * DAY); rests.push(t); if (rests.length > allowed) { now = 0; since = null; rests = []; } }
+    }
+    const left = allowed - (now ? rests.filter(r => r > ms(today) - 14 * DAY).length : 0);
+    const days = [];          // the last 14 days, oldest first: 'done', 'rest' or 'today' (today with nothing saved yet); none before STREAKS
+    for (let k = 13; k >= 0; k--) { const t = ms(today) - k * DAY, d = new Date(t).toISOString().slice(0, 10); if (d >= STREAKS) days.push({ d, is: done.has(d) ? 'done' : d === today ? 'today' : 'rest' }); }
+    return { now, since, left, best, bestFrom, bestTo, days };
+  }
   // A smoothed average of the weight: at each moment, a straight line fitted to the daily values up to `half` days either side, where nearer days count most.
   // Each value counts for every day until the next one, so a month with many weigh-ins does not weigh more than a month with one. It starts at `from` (using the days just before it) and ends at the last weigh-in.
   // Comes back as [time, value] every `step` days, or null when there are fewer than 3 weigh-ins to go on.
@@ -478,7 +501,7 @@ const Core = (() => {
     return Array.from({ length: n + 1 }, (_, k) => { const t = start + Math.round((last - start) / DAY * k / n) * DAY; return [t, at(t)]; });
   }
 
-  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, renames, deleted, changes, netChanges, bulk, undoChanges, undoLines, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, thin, sessions, smooth, neckRows, neckText, rung };
+  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, renames, deleted, changes, netChanges, bulk, undoChanges, undoLines, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, thin, sessions, STREAKS, streaks, smooth, neckRows, neckText, rung };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -1055,8 +1078,19 @@ function todayView() {
     el('div', { id: 'warn', class: 'flag whole', role: 'alert', hidden: true }),
     open.length ? null : el('div', { class: 'flag whole' }, el('p', {}, el('b', {}, 'Cycle complete. '), 'You can still look at any exercise above.'), button('Start the next cycle', () => choose(n + 1, M.active[0].key), { class: 'primary' })),
     ...leftovers(e ? null : id, n, open),
-    el('div', { class: 'today' }, main,
-      el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, (x.kind === 'neck' ? recent.slice(0, 3) : recent).map(r => lastTime(x, r))) : el('p', { class: 'soft' }, 'Nothing yet.')))];
+    el('div', { class: 'today' }, main, el('div', { class: 'side' },
+      el('div', { class: 'card' }, el('h2', {}, 'Last few times'), recent.length ? el('ul', { class: 'last' }, (x.kind === 'neck' ? recent.slice(0, 3) : recent).map(r => lastTime(x, r))) : el('p', { class: 'soft' }, 'Nothing yet.')), streakCard()))];
+}
+/* Motivators (v6.3): the streak. Settings can switch them off and choose the rest days allowed in any 14 days (David, 20 Dec 2026) */
+const motivators = () => (Store.prefs.motiv ?? LOOK.motiv[0]) === 'on', streak = () => Core.streaks(M, today(), +(Store.prefs.rest ?? LOOK.rest[0]));
+const nDays = n => n === 1 ? '1 day' : n + ' days';
+// Its own small card under Last few times: the streak, the rest days left, and one square for each of the last 14 days (mock-up 1c, David, 20 Dec 2026)
+function streakCard() {
+  if (!motivators()) return null;
+  const s = streak(), what = { done: 'exercised', rest: 'rest day', now: 'today, nothing saved yet' };
+  return el('div', { class: 'card streak' }, el('h2', {}, 'Streak'),
+    el('p', {}, el('b', {}, nDays(s.now)), el('span', { class: 'soft' }, ' · ', s.now ? (s.left === 1 ? '1 rest day left' : s.left + ' rest days left') : 'your next exercise starts a new one')),
+    el('ol', { class: 'days', 'aria-label': 'The last 14 days' }, s.days.map(x => { const t = `${day(ms(x.d), { weekday: 'short', day: 'numeric', month: 'short' })}: ${what[x.is === 'today' ? 'now' : x.is]}`; return el('li', { class: x.is === 'today' ? 'now' : x.is, title: t }, el('span', { class: 'sr' }, t)); })));
 }
 // Deletes a saved entry. Undo brings it back, so there is no question first
 async function erase({ n, x }, id, base, skip) {
@@ -1373,8 +1407,15 @@ function training() {
   let trained = 0, weeks = 0, rest = 0, longest = 0;
   for (let w = Math.max(first, Core.monday(ms(year + '-01-04'))); w <= now; w += 7 * DAY) { weeks++; if (all.weeks[w]) { trained++; rest = 0; } else longest = Math.max(longest, ++rest); }
   return el('section', { class: 'card', style: 'margin-top:20px' }, explained('calendar', el('h2', {}, 'Training calendar'), 'One square is one week, from Monday to Sunday. The number at the end of a row is the total of its squares.', M.cycles.some(c => Object.values(c.c).some(e => e.around)) && 'Your spreadsheet only had the first day of each cycle, so most days before the app are estimates. New workouts use the real day.'),
-    el('div', { class: 'tiles' }, tile(`Sessions in ${year}`, all.years[year] || 0, 'so far'), tile('Weeks trained', `${trained} of ${weeks}`, 'in ' + year), tile('Longest break', longest === 1 ? '1 week' : longest + ' weeks', 'in ' + year)), calendar(all),
+    el('div', { class: 'tiles' }, tile(`Sessions in ${year}`, all.years[year] || 0, 'so far'), tile('Weeks trained', `${trained} of ${weeks}`, 'in ' + year), tile('Longest break', longest === 1 ? '1 week' : longest + ' weeks', 'in ' + year), ...streakTiles()), calendar(all),
     el('div', { class: 'scale' }, 'Sessions a week:', SHADES.map(([n, t]) => el('span', {}, el('i', { style: 'background:' + shade(n) }), t))));
+}
+// Current and best streak, beside the other tiles (mock-up 2 v2, David, 20 Dec 2026)
+function streakTiles() {
+  if (!motivators()) return [];
+  const s = streak(), short = d => day(ms(d), { day: 'numeric', month: 'short' });
+  return [tile('Current streak', nDays(s.now), s.now ? 'since ' + fmt(s.since) : 'starts with your next exercise'),
+    tile('Best streak', nDays(s.best), !s.best ? 'none yet' : s.now && s.bestFrom === s.since ? 'this one' : s.bestFrom === s.bestTo ? fmt(s.bestTo) : `${s.bestFrom.slice(0, 4) === s.bestTo.slice(0, 4) ? short(s.bestFrom) : fmt(s.bestFrom)} to ${fmt(s.bestTo)}`)];
 }
 function progressView() {
   if (!P.open && M.active.length) return overview();
@@ -1567,6 +1608,8 @@ const LOOK = {
   size: ['100%', v => { document.documentElement.style.fontSize = v; }],
   boxes: ['comfort', v => { document.documentElement.classList.toggle('comfort', v === 'comfort'); }],
   bar: ['15', () => {}],                // toast() reads this one
+  motiv: ['on', () => {}],              // streaks on Today and Progress
+  rest: ['2', () => {}],                // rest days allowed in any 14 days before a streak breaks
 };
 const applyLook = () => { for (const k in LOOK) LOOK[k][1](Store.prefs[k] ?? LOOK[k][0]); };
 async function settings() {
@@ -1575,7 +1618,9 @@ async function settings() {
   const parts = [group('theme', 'Theme', [['light dark', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']]),
     group('font', 'Font', [['system-ui,sans-serif', 'Device default', 'font-family:system-ui,sans-serif'], ['', 'Clear', 'font-family:"Atkinson Hyperlegible",sans-serif'], ['OpenDyslexic,"Atkinson Hyperlegible",Verdana,sans-serif', 'OpenDyslexic', 'font-family:OpenDyslexic,sans-serif'], ['Verdana,"DejaVu Sans",sans-serif', 'Verdana', 'font-family:Verdana,sans-serif']]),
     el('div', { class: 'pair' }, group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]), group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']])),
-    group('bar', 'How long the Undo message stays', [['8', '8 seconds'], ['15', '15 seconds'], ['30', '30 seconds'], ['0', 'Until I close it']])];
+    el('div', { class: 'pair' }, group('bar', 'How long the Undo message stays', [['8', '8 seconds'], ['15', '15 seconds'], ['30', '30 seconds'], ['0', 'Until I close it']]), group('motiv', 'Motivators (streaks)', [['on', 'On'], ['off', 'Off']]), group('rest', 'Rest days allowed in any 14 days', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']]))];
+  const mine = () => `${motivators()} ${Store.prefs.rest}`, was = mine();          // a string: true + undefined would be NaN, which never equals itself
+  d.addEventListener('close', () => { if (mine() !== was) render(); }, { once: true });          // the streak shows the new choice
   const told = el('span', { class: 'small soft', role: 'status' });
   const reset = () => {          // the look only: the name of the device and the folder stay
     for (const k in LOOK) Store.setPref(k);
@@ -1591,7 +1636,7 @@ async function settings() {
         el('div', { class: 'actions' }, button('Back up now', async e => { e.target.disabled = true; try { await Store.backup(); await last(); status.textContent = 'Backup saved. ' + status.textContent; } catch (err) { status.textContent = 'No backup made. ' + explain(err); } e.target.disabled = false; }), button('Restore a backup…', () => { const open = !!editing; d.close(); leave(() => { if (open) render(); restoreList(); }); }), button('Use a different folder', () => { d.close(); leave(() => connectView()); })), status));
     name.addEventListener('change', rename); last();
   }
-  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions foot' }, button('Done', () => d.close(), { class: 'primary' }), button('Default settings', reset), told)));
+  d.replaceChildren(el('div', { class: 'form settings' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions foot' }, button('Done', () => d.close(), { class: 'primary' }), button('Default settings', reset), told)));
   d.setAttribute('closedby', 'any');          // a click outside closes Settings. Other windows hold typing, so they stay open
   if (!d.open) d.showModal();
   d.scrollTop = 0;
