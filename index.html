@@ -106,7 +106,7 @@ dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);co
 /* History may be wider than the rest of the page, up to the window */
 .broad{width:max-content;min-width:100%;max-width:calc(100vw - 64px);position:relative;left:50%;transform:translateX(-50%);max-height:max(70vh,100vh - 250px)}
 .head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.q{flex:none;width:30px;height:30px;padding:0;border-radius:50%;font-weight:600;line-height:1;color:var(--ink2)}
-.about{background:var(--page);border-radius:8px;padding:10px 14px;margin:0 0 14px}.about p+p{margin-top:6px}
+.hint{position:fixed;z-index:20;width:min(320px,calc(100vw - 16px));box-sizing:border-box;margin:0;background:var(--card);color:var(--ink);border:1px solid var(--axis);border-radius:12px;padding:12px 16px;font-size:.875rem;line-height:1.45;box-shadow:0 4px 14px rgba(0,0,0,.14)}.hint[hidden]{display:none}.hint p{margin:0}.hint p+p{margin-top:6px}        /* the "?" explanations (v6.9): one floating box, card style, hover only */
 #note{field-sizing:content;max-height:12em}        /* one line that grows with the text */
 details{margin-top:14px}summary{cursor:pointer;color:var(--ink2)}details .scroll{max-height:300px;margin-top:8px}
 [hidden]{display:none!important}
@@ -156,8 +156,8 @@ dialog:has(.neckform){width:min(720px,92vw)}
 /* v6.0: fixed column widths, so the columns don't move when the period or Show changes. Before and Now share what is left */
 .changes table{table-layout:fixed;min-width:78em}.changes td{overflow-wrap:break-word}
 .changes .c-tick{width:2.75em}.changes .c-when{width:8.5em}.changes .c-kind{width:10em}.changes .c-what{width:10em}.changes .c-where{width:7.5em}.changes .c-act{width:14.5em}
-.versions .vt{display:flex;align-items:center;gap:8px}.versions .q{width:24px;height:24px;font-style:italic;font-family:Georgia,serif}.versions .about{margin:4px 0 6px}
-.settings legend .q{width:22px;height:22px;margin:-3px 0 -3px 6px;font-size:.8rem;vertical-align:middle}.settings .about{margin:0;width:0;min-width:100%}        /* the "?" beside Double days (v6.8); the text wraps to the width of Motivators, so opening it never moves Motivators under Undo message */
+.versions .vt{display:flex;align-items:center;gap:8px}.versions .q{width:24px;height:24px;font-size:.8rem}
+.settings legend .q{width:22px;height:22px;margin:-3px 0 -3px 6px;font-size:.8rem;vertical-align:middle}
 </style>
 </head>
 <body>
@@ -168,7 +168,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='6.8';
+const VERSION='6.9';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -850,6 +850,35 @@ function toast(text, undo, stay) {
   }, 100);
 }
 function hideToast() { clearInterval(toast.t); $('#toast').hidden = true; }
+
+// A "?" that explains (v6.9, David, 21 Dec 2026): hover only, in one floating box, the same everywhere. It opens when the pointer rests on the "?"
+// for 0.3 s, on a click, or on keyboard focus, and stays open while the pointer is on the "?" or the box. It closes a moment after the pointer
+// leaves both, on Esc, when the focus leaves the "?", or on a scroll. No X, and no browser tooltip. Without any text there is no "?"
+const HINT = { q: null, t: 0, box: el('div', { class: 'hint', id: 'hint', role: 'tooltip', hidden: true }) };
+function hintButton(label, ...lines) {
+  const text = lines.filter(Boolean); if (!text.length) return null;
+  const q = button('?', () => showHint(q, text), { class: 'q', 'aria-label': label });
+  q.addEventListener('pointerenter', () => { clearTimeout(HINT.t); if (HINT.q !== q) HINT.t = setTimeout(() => showHint(q, text), 300); });
+  q.addEventListener('pointerleave', hintLeft);
+  q.addEventListener('focus', () => showHint(q, text));
+  q.addEventListener('blur', () => { if (HINT.q === q && !q.matches(':hover') && !HINT.box.matches(':hover')) hideHint(); });
+  return q;
+}
+function showHint(q, text) {
+  clearTimeout(HINT.t); if (!q.isConnected) return;
+  const b = HINT.box; if (HINT.q) HINT.q.removeAttribute('aria-describedby');
+  (q.closest('dialog') || document.body).append(b);         // inside the window it explains, so it shows above that window and the pointer can rest on it
+  b.replaceChildren(...text.map(t => el('p', {}, t))); b.hidden = false; HINT.q = q; q.setAttribute('aria-describedby', b.id);
+  const r = q.getBoundingClientRect(), w = b.offsetWidth, h = b.offsetHeight, gap = 6, edge = 8;
+  b.style.left = Math.max(edge, Math.min(r.left, innerWidth - w - edge)) + 'px';         // just below the "?", or above it if there is no room
+  b.style.top = (r.bottom + gap + h > innerHeight - edge && r.top - gap - h >= edge ? r.top - gap - h : r.bottom + gap) + 'px';
+}
+function hideHint() { clearTimeout(HINT.t); HINT.box.hidden = true; HINT.q?.removeAttribute('aria-describedby'); HINT.q = null; }
+const hintLeft = () => { clearTimeout(HINT.t); if (HINT.q) HINT.t = setTimeout(hideHint, 250); };
+HINT.box.addEventListener('pointerenter', () => clearTimeout(HINT.t));
+HINT.box.addEventListener('pointerleave', hintLeft);
+addEventListener('keydown', e => { if (e.key === 'Escape' && HINT.q) { e.preventDefault(); e.stopPropagation(); hideHint(); } }, true);         // Esc closes the box, not the window under it
+addEventListener('scroll', e => { if (HINT.q && !HINT.box.contains(e.target)) hideHint(); }, true);
 const explain = e => e.name === 'NotAllowedError' ? 'The browser has closed access to your folder. Reload this page and open your tracker again.'
   : e.name === 'NotFoundError' ? 'Your data folder could not be found. It may have been moved or renamed.' : e.message + '.';
 
@@ -1312,10 +1341,9 @@ function versionsPanel(id, x, now, vs, reopen) {
   const msg = el('p', { class: 'alert', role: 'alert' });
   const row = (v, current) => el('div', { class: 'ver' }, el('div', {}, el('span', { class: 'soft' }, whenSaved(v)), ' ', el('span', {}, versionText(id, v)), current ? el('span', { class: 'soft' }, ' (now)') : null),
     current ? null : button('Restore', async () => { if (await commit([putBack(id, v), ...(v.v && v.v !== now.v ? unhide(x, v.v) : [])], `${x.name}: earlier version restored.`)) reopen(); else msg.textContent = 'Not restored.'; }, { 'aria-label': `Restore the version of ${whenSaved(v)}` }));
-  // The explanation is behind an (i), to keep the window short (v5.5)
-  const about = el('p', { class: 'about small soft', id: 'about-versions', hidden: true }, 'Restore brings that version back. The one it replaces is kept, so you can change your mind.');
-  const i = button('i', () => { about.hidden = !about.hidden; i.setAttribute('aria-expanded', String(!about.hidden)); }, { class: 'q', 'aria-label': 'About earlier versions', title: 'About earlier versions', 'aria-controls': about.id, 'aria-expanded': 'false' });
-  return el('div', { class: 'versions' }, el('div', { class: 'head' }, el('span', { class: 'vt' }, el('b', {}, 'Earlier versions'), i), button('Hide', null, { class: 'link' })), about, row(now, true), vs.map(v => row(v)), msg);
+  // The explanation is behind a "?", to keep the window short (v5.5; a "?" like the others from v6.9, was an "i")
+  const i = hintButton('About earlier versions', 'Restore brings that version back. The one it replaces is kept, so you can change your mind.');
+  return el('div', { class: 'versions' }, el('div', { class: 'head' }, el('span', { class: 'vt' }, el('b', {}, 'Earlier versions'), i), button('Hide', null, { class: 'link' })), row(now, true), vs.map(v => row(v)), msg);
 }
 
 // Recent changes (v5.5): one line per entry, how it was at the start of the period and how it is now, with Restore on each line
@@ -1382,13 +1410,10 @@ function changesView() {
 const table = (head, rows, title = 'Show as a table') => el('details', {}, el('summary', {}, title), el('div', { class: 'scroll' }, el('table', {}, el('thead', {}, el('tr', {}, head.map(h => el('th', {}, h)))), el('tbody', {}, rows.map(r => el('tr', {}, r.map(c => el('td', {}, c instanceof Node ? c : String(c)))))))));
 const option = (val, [v, t]) => el('option', { value: v, selected: String(v) === String(val) }, t);
 const pick = (id, name, opts, val, fn) => el('div', {}, el('label', { for: id }, name), el('select', { id, onchange: e => { fn(e.target.value); render(); $('#' + id)?.focus(); } }, opts.map(o => o.group ? o.items.length ? el('optgroup', { label: o.group }, o.items.map(i => option(val, i))) : null : option(val, o)).filter(Boolean)));
-// A "?" with the explanations behind it. It stays open or closed while the app is open. Without any text there is no "?"
-const opened = {};
-function explained(key, main, ...lines) {
-  const text = lines.filter(Boolean); if (!text.length) return main;
-  const box = el('div', { class: 'about small soft', id: 'about-' + key, hidden: !opened[key] }, text.map(t => el('p', {}, t)));
-  const q = button('?', () => { opened[key] = box.hidden; box.hidden = !box.hidden; q.setAttribute('aria-expanded', String(!box.hidden)); }, { class: 'q', 'aria-label': 'About this chart', title: 'About this chart', 'aria-controls': box.id, 'aria-expanded': String(!box.hidden) });
-  return [el('div', { class: 'head' }, main || el('div'), q), box];
+// A card's heading with a "?" on the right that explains it (hover box from v6.9). Without any text there is no "?"
+function explained(main, ...lines) {
+  const q = hintButton('About this chart', ...lines); if (!q) return main;
+  return el('div', { class: 'head' }, main || el('div'), q);
 }
 const PERIODS = [[0, 'Everything'], [730, 'Last 2 years'], [365, 'Last year'], [180, 'Last 6 months']];
 const P = { x: null, days: 730, m: 'best', v: 'all', proj: false, open: false }, REST = 'Other variants';        // open: one exercise instead of the overview
@@ -1417,7 +1442,7 @@ function training() {
   const all = Core.sessions(M), now = Core.monday(ms(today())), year = Core.weekYear(now), first = Math.min(...Object.keys(all.weeks).map(Number)); if (!Object.keys(all.weeks).length) return null;
   let trained = 0, weeks = 0, rest = 0, longest = 0;
   for (let w = Math.max(first, Core.monday(ms(year + '-01-04'))); w <= now; w += 7 * DAY) { weeks++; if (all.weeks[w]) { trained++; rest = 0; } else longest = Math.max(longest, ++rest); }
-  return el('section', { class: 'card', style: 'margin-top:20px' }, explained('calendar', el('h2', {}, 'Training calendar'), 'One square is one week, from Monday to Sunday. The number at the end of a row is the total of its squares.', M.cycles.some(c => Object.values(c.c).some(e => e.around)) && 'Your spreadsheet only had the first day of each cycle, so most days before the app are estimates. New workouts use the real day.'),
+  return el('section', { class: 'card', style: 'margin-top:20px' }, explained(el('h2', {}, 'Training calendar'), 'One square is one week, from Monday to Sunday. The number at the end of a row is the total of its squares.', M.cycles.some(c => Object.values(c.c).some(e => e.around)) && 'Your spreadsheet only had the first day of each cycle, so most days before the app are estimates. New workouts use the real day.'),
     el('div', { class: 'tiles' }, tile(`Sessions in ${year}`, all.years[year] || 0, 'so far'), tile('Weeks trained', `${trained} of ${weeks}`, 'in ' + year), tile('Longest break', longest === 1 ? '1 week' : longest + ' weeks', 'in ' + year), ...streakTiles()), calendar(all),
     el('div', { class: 'scale' }, 'Sessions a week:', SHADES.map(([n, t]) => el('span', {}, el('i', { style: 'background:' + shade(n) }), t))));
 }
@@ -1447,7 +1472,7 @@ function progressView() {
     el('div', { class: 'filters' }, pick('pi', 'Exercise', [...can.map(x => [x.key, x.name]), { group: 'Archived', items: gone.map(x => [x.key, x.name]) }], P.x, v => { P.x = v; P.v = 'all'; }), pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; }), pick('pm', 'Measure', [['best', 'Best set'], ['total', 'Total of all sets']], P.m, v => { P.m = v; }), pick('pv', 'Variant', [['all', 'All variants'], ...vs.map(v => [v, v])], P.v, v => { P.v = v; }),
       el('label', { class: 'switch' }, el('input', { type: 'checkbox', id: 'proj', checked: P.proj, onchange: e => { P.proj = e.target.checked; render(); $('#proj').focus(); } }), 'Show projection')),
     el('div', { class: 'card' },
-      explained('chart', now ? el('div', { class: 'tiles' }, tile(`${what}, latest (${nm(lastV)})`, now.y, when(now)), tile('Highest ever', top.y, top.est ? 'before Feb 2022' : when(top)), line ? tile('Projected', 'about ' + Math.round(end[1]), `by ${day(end[0], { day: 'numeric', month: 'short', year: 'numeric' })}, likely ${Math.round(end[2])} to ${Math.round(end[3])}`) : null) : null,
+      explained(now ? el('div', { class: 'tiles' }, tile(`${what}, latest (${nm(lastV)})`, now.y, when(now)), tile('Highest ever', top.y, top.est ? 'before Feb 2022' : when(top)), line ? tile('Projected', 'about ' + Math.round(end[1]), `by ${day(end[0], { day: 'numeric', month: 'short', year: 'numeric' })}, likely ${Math.round(end[2])} to ${Math.round(end[3])}`) : null) : null,
         pts.some(p => p.est) && 'Entries before February 2022 have no date in your spreadsheet, so they are spaced at an estimated 12 days per cycle.',
         undated && `${undated} older entries have no date, so they are not in the chart. See them under Exercises.`),
       groups.length > 1 ? el('div', { class: 'legend' }, groups.map(g => el('span', {}, el('i', { style: 'background:' + g.c }), nm(g.n)))) : null,
@@ -1483,7 +1508,7 @@ function neckView(x, can, gone) {
   return [button('‹ All exercises', () => { P.open = false; render(); scrollTo(0, 0); }, { class: 'link backl' }), el('h1', {}, 'Progress'),
     el('div', { class: 'filters' }, pick('pi', 'Exercise', [...can.map(x => [x.key, x.name]), { group: 'Archived', items: gone.map(x => [x.key, x.name]) }], P.x, v => { P.x = v; P.v = 'all'; }), pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; })),
     el('div', { class: 'card' },
-      explained('neck', el('div', { class: 'tiles' }, SIDES.map(now), lastFront ? tile('Front, latest', Core.neckText({ fh: lastFront.k.fh, fd: lastFront.k.fd, ft: lastFront.k.ft }).replace('Front: ', ''), when(lastFront)) : null),
+      explained(el('div', { class: 'tiles' }, SIDES.map(now), lastFront ? tile('Front, latest', Core.neckText({ fh: lastFront.k.fh, fd: lastFront.k.fd, ft: lastFront.k.ft }).replace('Front: ', ''), when(lastFront)) : null),
         'Each shaded row is one band setting: the total of the bands, named after the bands you used most for it. Inside a row, a higher point means a longer hold, from 50 s at the bottom to 70 s at the top. Moving up a band moves the line into the next row.',
         'Band levels 1 to 5 are not evenly spaced in real force, so the total is a guide to difficulty, not a weight.',
         marks.length && 'The small ticks along the bottom are sessions without band numbers, such as “Done, no numbers”.',
@@ -1493,7 +1518,7 @@ function neckView(x, can, gone) {
         : el('p', { class: 'soft' }, all.length ? 'No sessions with bands in this period. Try a longer one.' : 'No sessions with a date yet.'),
       pts.length ? table(['Date', 'Back', 'Front', 'Left/Right', 'Note'], pts.slice().reverse().map(e => { const r = Object.fromEntries(Core.neckRows(e.k)); return [when(e), r.Back || (e.k ? '' : 'Not measured'), r.Front || '', r['Left/Right'] || '', extra(e)]; })) : null),
     el('div', { class: 'card', style: 'margin-top:20px' },
-      explained('front', el('h2', {}, 'Front'), 'Higher means held longer. A lower support, or feet further from it, is harder, so each height and distance has its own line, and times from different lines are never joined.'),
+      explained(el('h2', {}, 'Front'), 'Higher means held longer. A lower support, or feet further from it, is harder, so each height and distance has its own line, and times from different lines are never joined.'),
       fseries.length ? [el('div', { class: 'legend' }, fseries.map(s => el('span', {}, el('i', { style: 'background:' + s.c }), s.name))), neckChart({ series: fseries, unit: 'Secs', from, label: 'Front: seconds held over time, one line for each height and distance.' })]
         : el('p', { class: 'soft' }, 'No measured Front sessions yet. When you choose a time for Front, its graph appears here.'))];
 }
@@ -1525,7 +1550,7 @@ function weightView() {
   const remove = w => button('Delete', () => commit([{ id: 'w|' + w.d, del: 1, base: Store.map.get('w|' + w.d)?.seen }], `${w.y} kg deleted.`, { saved: () => { if (wEdit?.d === w.d) wEdit = null; } }), { class: 'danger', style: 'padding:2px 10px', 'aria-label': `Delete ${w.y} kg, ${fmt(w.d)}` });
   return [el('h1', {}, 'Weight'), el('div', { class: 'filters' }, pick('wp', 'Period', PERIODS, wd, v => { wd = +v; })),
     el('div', { class: 'today' },
-      el('div', { class: 'card' }, explained('weight', last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
+      el('div', { class: 'card' }, explained(last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
           trend && `The line stays at your last weight until the next weigh-in. The dotted curve is a smoothed average of your weight, looking about ${Math.round(half / 7)} weeks either side of each day, so it follows the ups and downs of ${from ? 'this period' : 'all your weigh-ins'}.`,
           M.weight.length > 50 && 'The spreadsheet repeated your weight every day. Here you see only the days it changed.'),
         pts.length ? chart({ points: pts, groups: [{ n: 'w', c: 'var(--s1)' }], trend, stairs: true, lead, breakDays: Infinity, unit: 'kg', from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
@@ -1632,14 +1657,13 @@ async function settings() {
   const d = $('#dlg');
   const group = (key, name, opts) => el('fieldset', {}, el('legend', {}, name), el('div', { class: 'seg' }, opts.map(([v, t, style]) => el('label', { style }, el('input', { type: 'radio', name: key, value: v, checked: (Store.prefs[key] ?? LOOK[key][0]) === v, onchange: () => { Store.setPref(key, v); applyLook(); told.textContent = ''; } }), t))));
   // Four groups under small headings (v6.4). Undo message and Motivators share a row, so Settings fits a laptop screen
-  // Double days (v6.8, David, 21 Dec 2026): a "?" beside the name opens the explanation under Motivators, as the round "?" does on Progress
-  const about = el('div', { class: 'about small soft', id: 'about-double', hidden: true }, el('p', {}, 'A day with two different exercises covers one day with nothing saved, up to 3 days before or after it. That day doesn\u2019t count as a rest day.'));
-  const why = button('?', () => { about.hidden = !about.hidden; why.setAttribute('aria-expanded', String(!about.hidden)); }, { class: 'q', 'aria-label': 'About double days', title: 'About double days', 'aria-controls': about.id, 'aria-expanded': 'false' });
+  // Double days (v6.8, David, 21 Dec 2026): a "?" beside the name explains it, as on Progress (hover box from v6.9)
+  const why = hintButton('About double days', 'A day with two different exercises covers one day with nothing saved, up to 3 days before or after it. That day doesn\u2019t count as a rest day.');
   const sec = (title, ...kids) => el('section', { class: 'sec' }, el('h3', {}, title), ...kids);
   const parts = [sec('Appearance', el('div', { class: 'pair' }, group('theme', 'Theme', [['light dark', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']]), group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]), group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']])),
       group('font', 'Font', [['system-ui,sans-serif', 'Device default', 'font-family:system-ui,sans-serif'], ['', 'Clear', 'font-family:"Atkinson Hyperlegible",sans-serif'], [ANDIKA, 'Andika', 'font-family:Andika,sans-serif'], ['Verdana,"DejaVu Sans",sans-serif', 'Verdana', 'font-family:Verdana,sans-serif']])),
     el('div', { class: 'pair split' }, sec('Undo message', group('bar', 'How long it stays', [['8', '8 seconds'], ['15', '15 seconds'], ['30', '30 seconds'], ['0', 'Until I close it']])),
-      sec('Motivators', el('div', { class: 'pair' }, group('motiv', 'Streaks', [['on', 'On'], ['off', 'Off']]), group('rest', 'Rest days allowed in any 14 days', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']]), group('moved', ['Double days', why], [['on', 'On'], ['off', 'Off']])), about))];
+      sec('Motivators', el('div', { class: 'pair' }, group('motiv', 'Streaks', [['on', 'On'], ['off', 'Off']]), group('rest', 'Rest days allowed in any 14 days', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']]), group('moved', ['Double days', why], [['on', 'On'], ['off', 'Off']]))))];
   const mine = () => `${motivators()} ${Store.prefs.rest} ${Store.prefs.moved}`, was = mine();          // a string: true + undefined would be NaN, which never equals itself
   d.addEventListener('close', () => { if (mine() !== was) render(); }, { once: true });          // the streak shows the new choice
   const told = el('span', { class: 'small soft', role: 'status' });
@@ -1777,6 +1801,7 @@ const VIEWS = { Today: todayView, Progress: progressView, History: historyView, 
 const go = v => leave(() => { view = v; P.open = false; wEdit = null; wOpen = false; wScroll = 0; render(); scrollTo(0, 0); });
 const VIEW = () => view === 'Changes' ? changesView : VIEWS[view];        // Recent changes is part of History
 function render() {
+  hideHint();
   if (shownDay !== today() && !formId && !editing) here = null;        // a new day starts on the next exercise
   formId = null; shownDay = today();
   $('#nav').replaceChildren(...Object.keys(VIEWS).map(v => button(v, () => go(v), { 'aria-current': v === view || v === 'History' && view === 'Changes' ? 'page' : null })));
@@ -1807,7 +1832,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) look
 // Today keeps what you type. The other forms do not, so the browser asks before closing.
 let dirty = false;
 for (const type of ['input', 'click']) $('#dlg').addEventListener(type, e => { if (e.target.closest(type === 'input' ? 'form' : 'form .chips button, form .setbtn')) dirty = true; });
-$('#dlg').addEventListener('close', () => { if ($('#dlg').open) return; dirty = false; $('#dlg').removeAttribute('closedby'); });        // another window may have opened in its place
+$('#dlg').addEventListener('close', () => { hideHint(); if ($('#dlg').open) return; dirty = false; $('#dlg').removeAttribute('closedby'); });        // another window may have opened in its place
 addEventListener('beforeunload', e => { if (busy || dirty || edited() || $('#kg')?.value || !kept && formId && worth(Store.drafts()[formId])) e.preventDefault(); });
 $('#gear').onclick = settings;
 $('#undo').onclick = e => { if (e.detail < 2) undo(); };         // a double-click undoes one change, not two
