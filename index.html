@@ -89,7 +89,7 @@ table{border-collapse:collapse;width:100%;font-size:.875rem}th,td{text-align:lef
 .picks{max-height:50vh;overflow:auto}#dlg ul{margin:0;padding-left:20px;display:grid;gap:6px}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line)}.row:first-of-type{border:0}.row>:first-child{flex:1 1 8rem;min-width:0}
 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
-dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog[closedby]{width:min(780px,92vw)}dialog:has(.settings){width:min(1140px,92vw)}/* Settings: wide enough for Undo message and Motivators side by side, so it fits a laptop screen (v6.3, v6.4); 1078 px from v6.6 so Verdana rows do not wrap; 1140 px from v6.7 for the Moved days switch (Verdana needs 1131) */dialog:has(.entries){width:min(720px,92vw)}dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog[closedby]{width:min(780px,92vw)}dialog:has(.settings){width:min(1160px,92vw)}/* Settings: wide enough for Undo message and Motivators side by side, so it fits a laptop screen (v6.3, v6.4); 1078 px from v6.6 so Verdana rows do not wrap; 1140 px from v6.7 for the Moved days switch (Verdana needs 1131); 1160 px from v6.8 for the "?" beside Double days (Verdana needs 1148) */dialog:has(.entries){width:min(720px,92vw)}dialog::backdrop{background:rgba(0,0,0,.4)}
 .flag{background:var(--warn);border-radius:8px;padding:8px 12px;font-size:.875rem}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--page);border-radius:10px;padding:10px 12px 10px 18px;display:flex;gap:16px;align-items:center;z-index:9;max-width:92vw}#toast button{background:none;color:inherit;border-color:currentColor;padding:4px 12px}
 #toast{overflow:hidden;width:max-content}#toast button{flex:none}#toast .shut{border:0;padding:0;width:36px;height:36px;margin:-4px -4px -4px -10px;display:grid;place-items:center}.shut svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}#toast .shut:hover{background:color-mix(in srgb,currentColor 18%,transparent)}
@@ -157,6 +157,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 .changes table{table-layout:fixed;min-width:78em}.changes td{overflow-wrap:break-word}
 .changes .c-tick{width:2.75em}.changes .c-when{width:8.5em}.changes .c-kind{width:10em}.changes .c-what{width:10em}.changes .c-where{width:7.5em}.changes .c-act{width:14.5em}
 .versions .vt{display:flex;align-items:center;gap:8px}.versions .q{width:24px;height:24px;font-style:italic;font-family:Georgia,serif}.versions .about{margin:4px 0 6px}
+.settings legend .q{width:22px;height:22px;margin:-3px 0 -3px 6px;font-size:.8rem;vertical-align:middle}.settings .about{margin:0;width:0;min-width:100%}        /* the "?" beside Double days (v6.8); the text wraps to the width of Motivators, so opening it never moves Motivators under Undo message */
 </style>
 </head>
 <body>
@@ -167,7 +168,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='6.7';
+const VERSION='6.8';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1094,9 +1095,9 @@ const nDays = n => n === 1 ? '1 day' : n + ' days';
 // Its own small card under Last few times: the streak, the rest days left, and one square for each of the last 14 days (mock-up 1c, David, 20 Dec 2026)
 function streakCard() {
   if (!motivators()) return null;
-  // A moved day (v6.7) is outlined, with an arrow to the double day that covers it; that day shows a 2 (mock-up 3 v5, D2, David, 21 Dec 2026)
+  // A missed day covered by a double day (v6.7) is outlined, with an arrow to that double day, which shows a 2 (mock-up 3 v5, D2, David, 21 Dec 2026). v6.8: its hover text is "covered by"
   const s = streak(), short = d => day(ms(d), { weekday: 'short', day: 'numeric', month: 'short' });
-  const what = x => x.is === 'moved' ? 'moved day, done on ' + short(x.to) : x.covers ? 'double day, covers ' + short(x.covers) : { done: 'exercised', rest: 'rest day', today: 'today, nothing saved yet' }[x.is];
+  const what = x => x.is === 'moved' ? 'covered by ' + short(x.to) : x.covers ? 'double day, covers ' + short(x.covers) : { done: 'exercised', rest: 'rest day', today: 'today, nothing saved yet' }[x.is];
   const kind = x => x.is === 'today' ? 'now' : x.is === 'moved' ? (x.to > x.d ? 'moved later' : 'moved') : x.covers ? 'done two' : x.is;
   return el('div', { class: 'card streak' }, el('h2', {}, 'Streak'),
     el('p', {}, el('b', {}, nDays(s.now)), el('span', { class: 'soft' }, ' · ', s.now ? (s.left === 1 ? '1 rest day left' : s.left + ' rest days left') : 'your next exercise starts a new one')),
@@ -1631,11 +1632,14 @@ async function settings() {
   const d = $('#dlg');
   const group = (key, name, opts) => el('fieldset', {}, el('legend', {}, name), el('div', { class: 'seg' }, opts.map(([v, t, style]) => el('label', { style }, el('input', { type: 'radio', name: key, value: v, checked: (Store.prefs[key] ?? LOOK[key][0]) === v, onchange: () => { Store.setPref(key, v); applyLook(); told.textContent = ''; } }), t))));
   // Four groups under small headings (v6.4). Undo message and Motivators share a row, so Settings fits a laptop screen
+  // Double days (v6.8, David, 21 Dec 2026): a "?" beside the name opens the explanation under Motivators, as the round "?" does on Progress
+  const about = el('div', { class: 'about small soft', id: 'about-double', hidden: true }, el('p', {}, 'A day with two different exercises covers one day with nothing saved, up to 3 days before or after it. That day doesn\u2019t count as a rest day.'));
+  const why = button('?', () => { about.hidden = !about.hidden; why.setAttribute('aria-expanded', String(!about.hidden)); }, { class: 'q', 'aria-label': 'About double days', title: 'About double days', 'aria-controls': about.id, 'aria-expanded': 'false' });
   const sec = (title, ...kids) => el('section', { class: 'sec' }, el('h3', {}, title), ...kids);
   const parts = [sec('Appearance', el('div', { class: 'pair' }, group('theme', 'Theme', [['light dark', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']]), group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]), group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']])),
       group('font', 'Font', [['system-ui,sans-serif', 'Device default', 'font-family:system-ui,sans-serif'], ['', 'Clear', 'font-family:"Atkinson Hyperlegible",sans-serif'], [ANDIKA, 'Andika', 'font-family:Andika,sans-serif'], ['Verdana,"DejaVu Sans",sans-serif', 'Verdana', 'font-family:Verdana,sans-serif']])),
     el('div', { class: 'pair split' }, sec('Undo message', group('bar', 'How long it stays', [['8', '8 seconds'], ['15', '15 seconds'], ['30', '30 seconds'], ['0', 'Until I close it']])),
-      sec('Motivators', el('div', { class: 'pair' }, group('motiv', 'Streaks', [['on', 'On'], ['off', 'Off']]), group('rest', 'Rest days allowed in any 14 days', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']]), group('moved', 'Moved days', [['on', 'On'], ['off', 'Off']]))))];
+      sec('Motivators', el('div', { class: 'pair' }, group('motiv', 'Streaks', [['on', 'On'], ['off', 'Off']]), group('rest', 'Rest days allowed in any 14 days', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']]), group('moved', ['Double days', why], [['on', 'On'], ['off', 'Off']])), about))];
   const mine = () => `${motivators()} ${Store.prefs.rest} ${Store.prefs.moved}`, was = mine();          // a string: true + undefined would be NaN, which never equals itself
   d.addEventListener('close', () => { if (mine() !== was) render(); }, { once: true });          // the streak shows the new choice
   const told = el('span', { class: 'small soft', role: 'status' });
