@@ -168,7 +168,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='6.9';
+const VERSION='7.0';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1342,7 +1342,7 @@ function versionsPanel(id, x, now, vs, reopen) {
   const row = (v, current) => el('div', { class: 'ver' }, el('div', {}, el('span', { class: 'soft' }, whenSaved(v)), ' ', el('span', {}, versionText(id, v)), current ? el('span', { class: 'soft' }, ' (now)') : null),
     current ? null : button('Restore', async () => { if (await commit([putBack(id, v), ...(v.v && v.v !== now.v ? unhide(x, v.v) : [])], `${x.name}: earlier version restored.`)) reopen(); else msg.textContent = 'Not restored.'; }, { 'aria-label': `Restore the version of ${whenSaved(v)}` }));
   // The explanation is behind a "?", to keep the window short (v5.5; a "?" like the others from v6.9, was an "i")
-  const i = hintButton('About earlier versions', 'Restore brings that version back. The one it replaces is kept, so you can change your mind.');
+  const i = hintButton('About earlier versions', 'Restore brings back the earlier version in the same row. The current version is kept too, so you can change your mind.');
   return el('div', { class: 'versions' }, el('div', { class: 'head' }, el('span', { class: 'vt' }, el('b', {}, 'Earlier versions'), i), button('Hide', null, { class: 'link' })), row(now, true), vs.map(v => row(v)), msg);
 }
 
@@ -1442,7 +1442,7 @@ function training() {
   const all = Core.sessions(M), now = Core.monday(ms(today())), year = Core.weekYear(now), first = Math.min(...Object.keys(all.weeks).map(Number)); if (!Object.keys(all.weeks).length) return null;
   let trained = 0, weeks = 0, rest = 0, longest = 0;
   for (let w = Math.max(first, Core.monday(ms(year + '-01-04'))); w <= now; w += 7 * DAY) { weeks++; if (all.weeks[w]) { trained++; rest = 0; } else longest = Math.max(longest, ++rest); }
-  return el('section', { class: 'card', style: 'margin-top:20px' }, explained(el('h2', {}, 'Training calendar'), 'One square is one week, from Monday to Sunday. The number at the end of a row is the total of its squares.', M.cycles.some(c => Object.values(c.c).some(e => e.around)) && 'Your spreadsheet only had the first day of each cycle, so most days before the app are estimates. New workouts use the real day.'),
+  return el('section', { class: 'card', style: 'margin-top:20px' }, explained(el('h2', {}, 'Training calendar'), 'Each square is one week, Monday to Sunday. Its shade shows how many sessions you did. The number at the end of each year\u2019s row is the total number of sessions in the year.', M.cycles.some(c => Object.values(c.c).some(e => e.around)) && 'Your spreadsheet only recorded the first day of each cycle, so most workout days before you started using the app are estimates. Workouts saved in the app use the real day.'),
     el('div', { class: 'tiles' }, tile(`Sessions in ${year}`, all.years[year] || 0, 'so far'), tile('Weeks trained', `${trained} of ${weeks}`, 'in ' + year), tile('Longest break', longest === 1 ? '1 week' : longest + ' weeks', 'in ' + year), ...streakTiles()), calendar(all),
     el('div', { class: 'scale' }, 'Sessions a week:', SHADES.map(([n, t]) => el('span', {}, el('i', { style: 'background:' + shade(n) }), t))));
 }
@@ -1473,8 +1473,8 @@ function progressView() {
       el('label', { class: 'switch' }, el('input', { type: 'checkbox', id: 'proj', checked: P.proj, onchange: e => { P.proj = e.target.checked; render(); $('#proj').focus(); } }), 'Show projection')),
     el('div', { class: 'card' },
       explained(now ? el('div', { class: 'tiles' }, tile(`${what}, latest (${nm(lastV)})`, now.y, when(now)), tile('Highest ever', top.y, top.est ? 'before Feb 2022' : when(top)), line ? tile('Projected', 'about ' + Math.round(end[1]), `by ${day(end[0], { day: 'numeric', month: 'short', year: 'numeric' })}, likely ${Math.round(end[2])} to ${Math.round(end[3])}`) : null) : null,
-        pts.some(p => p.est) && 'Entries before February 2022 have no date in your spreadsheet, so they are spaced at an estimated 12 days per cycle.',
-        undated && `${undated} older entries have no date, so they are not in the chart. See them under Exercises.`),
+        pts.some(p => p.est) && 'Your spreadsheet has no dates for entries before February 2022, so the chart places those entries 12 days apart, an estimate of one cycle.',
+        undated && `${undated} older entries have no date, so the chart leaves them out. You can see those entries under Exercises.`),
       groups.length > 1 ? el('div', { class: 'legend' }, groups.map(g => el('span', {}, el('i', { style: 'background:' + g.c }), nm(g.n)))) : null,
       pts.length ? chart({ points: pts, groups, proj: line ? pr : null, zero: true, unit, from, label: `${what} for ${x.name} over time. Use the arrow keys to read each point.`, tip: p => [el('b', {}, setsText(x, p)), el('div', {}, `${what} ${p.y}${p.v === 'Standard' ? '' : ' · ' + p.v}`), el('div', { class: 'soft' }, (p.around ? 'around ' : '') + fmt(p.d)), extra(p) ? el('div', { class: 'soft' }, extra(p)) : ''] })
         : el('p', { class: 'soft' }, all.length ? 'No entries in this period. Try a longer one.' : 'No entries with a date yet.'),
@@ -1509,16 +1509,16 @@ function neckView(x, can, gone) {
     el('div', { class: 'filters' }, pick('pi', 'Exercise', [...can.map(x => [x.key, x.name]), { group: 'Archived', items: gone.map(x => [x.key, x.name]) }], P.x, v => { P.x = v; P.v = 'all'; }), pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; })),
     el('div', { class: 'card' },
       explained(el('div', { class: 'tiles' }, SIDES.map(now), lastFront ? tile('Front, latest', Core.neckText({ fh: lastFront.k.fh, fd: lastFront.k.fd, ft: lastFront.k.ft }).replace('Front: ', ''), when(lastFront)) : null),
-        'Each shaded row is one band setting: the total of the bands, named after the bands you used most for it. Inside a row, a higher point means a longer hold, from 50 s at the bottom to 70 s at the top. Moving up a band moves the line into the next row.',
-        'Band levels 1 to 5 are not evenly spaced in real force, so the total is a guide to difficulty, not a weight.',
-        marks.length && 'The small ticks along the bottom are sessions without band numbers, such as “Done, no numbers”.',
-        pts.some(p => p.est) && 'Entries before February 2022 have no date in your spreadsheet, so they are spaced at an estimated 12 days per cycle.'),
+        'Each shaded row is one band total. The row\u2019s label shows the bands you used most often for the total. Within each row, a higher point means a longer hold, from 50 s at the bottom of the row to 70 s at the top. When you move up a band, the line moves into the next row.',
+        'Band levels 1 to 5 don\u2019t rise in even steps of force, so a band total is a guide to difficulty, not a weight.',
+        marks.length && 'The small ticks along the bottom of the chart are sessions saved without band numbers, such as “Done, no numbers”.',
+        pts.some(p => p.est) && 'Your spreadsheet has no dates for entries before February 2022, so the chart places those entries 12 days apart, an estimate of one cycle.'),
       el('div', { class: 'legend' }, series.filter(s => s.pts.length).map(s => el('span', {}, el('i', { style: 'background:' + s.c }), s.name))),
       rows.length ? neckChart({ series, rows, marks, from, label: `Bands and time for Back and Left/Right over time. ${series.map(s => s.pts.length ? `${s.name}, latest ${s.pts.at(-1).text}` : '').filter(Boolean).join('. ')}.` })
         : el('p', { class: 'soft' }, all.length ? 'No sessions with bands in this period. Try a longer one.' : 'No sessions with a date yet.'),
       pts.length ? table(['Date', 'Back', 'Front', 'Left/Right', 'Note'], pts.slice().reverse().map(e => { const r = Object.fromEntries(Core.neckRows(e.k)); return [when(e), r.Back || (e.k ? '' : 'Not measured'), r.Front || '', r['Left/Right'] || '', extra(e)]; })) : null),
     el('div', { class: 'card', style: 'margin-top:20px' },
-      explained(el('h2', {}, 'Front'), 'Higher means held longer. A lower support, or feet further from it, is harder, so each height and distance has its own line, and times from different lines are never joined.'),
+      explained(el('h2', {}, 'Front'), 'A higher point means a longer hold. A lower support, or feet further from the support, makes the hold harder, so each height and distance has its own line. The chart never joins times from different lines.'),
       fseries.length ? [el('div', { class: 'legend' }, fseries.map(s => el('span', {}, el('i', { style: 'background:' + s.c }), s.name))), neckChart({ series: fseries, unit: 'Secs', from, label: 'Front: seconds held over time, one line for each height and distance.' })]
         : el('p', { class: 'soft' }, 'No measured Front sessions yet. When you choose a time for Front, its graph appears here.'))];
 }
@@ -1551,8 +1551,8 @@ function weightView() {
   return [el('h1', {}, 'Weight'), el('div', { class: 'filters' }, pick('wp', 'Period', PERIODS, wd, v => { wd = +v; })),
     el('div', { class: 'today' },
       el('div', { class: 'card' }, explained(last ? el('div', { class: 'tiles' }, el('div', {}, el('span', { class: 'small soft' }, 'Latest'), el('b', {}, last.kg + ' kg'), el('span', { class: 'small soft' }, fmt(last.d)))) : null,
-          trend && `The line stays at your last weight until the next weigh-in. The dotted curve is a smoothed average of your weight, looking about ${Math.round(half / 7)} weeks either side of each day, so it follows the ups and downs of ${from ? 'this period' : 'all your weigh-ins'}.`,
-          M.weight.length > 50 && 'The spreadsheet repeated your weight every day. Here you see only the days it changed.'),
+          trend && `The stepped line stays at each weight until your next weigh-in. The dotted curve is a smoothed average of your weight over about ${Math.round(half / 7)} weeks either side of each day, so the curve follows the general ups and downs of ${from ? 'the period shown' : 'all your weigh-ins'}.`,
+          M.weight.length > 50 && 'Your spreadsheet repeated your weight every day. The chart shows only the days when your weight changed.'),
         pts.length ? chart({ points: pts, groups: [{ n: 'w', c: 'var(--s1)' }], trend, stairs: true, lead, breakDays: Infinity, unit: 'kg', from, label: 'Weight in kilograms over time. Use the arrow keys to read each point.', tip: p => [el('b', {}, p.y + ' kg'), el('div', { class: 'soft' }, fmt(p.d))] }) : el('p', { class: 'soft' }, last ? 'No weigh-ins in this period. Try a longer one.' : 'No weigh-ins yet.'),
         pts.length ? weighIns(table(['Date', 'Weight (kg)', ''], pts.slice().reverse().map(p => [fmt(p.d), p.y, el('span', { class: 'pmrow' }, change(p), remove(p))]), 'Show all weigh-ins')) : null),
       el('form', { class: 'card form', onsubmit: save }, el('h2', { style: 'margin:0' }, wEdit ? `Edit the weigh-in of ${fmt(wEdit.d)}` : 'Add a weigh-in'), el('div', {}, el('label', { for: 'kg' }, 'Weight (kg)'), kg), el('div', {}, el('label', { for: 'wdate' }, 'Day'), dt),
@@ -1658,7 +1658,7 @@ async function settings() {
   const group = (key, name, opts) => el('fieldset', {}, el('legend', {}, name), el('div', { class: 'seg' }, opts.map(([v, t, style]) => el('label', { style }, el('input', { type: 'radio', name: key, value: v, checked: (Store.prefs[key] ?? LOOK[key][0]) === v, onchange: () => { Store.setPref(key, v); applyLook(); told.textContent = ''; } }), t))));
   // Four groups under small headings (v6.4). Undo message and Motivators share a row, so Settings fits a laptop screen
   // Double days (v6.8, David, 21 Dec 2026): a "?" beside the name explains it, as on Progress (hover box from v6.9)
-  const why = hintButton('About double days', 'A day with two different exercises covers one day with nothing saved, up to 3 days before or after it. That day doesn\u2019t count as a rest day.');
+  const why = hintButton('About double days', 'A day with no exercises can be covered by a day with two different exercises, up to three days before or after. The covered day doesn\u2019t count as a rest day.');
   const sec = (title, ...kids) => el('section', { class: 'sec' }, el('h3', {}, title), ...kids);
   const parts = [sec('Appearance', el('div', { class: 'pair' }, group('theme', 'Theme', [['light dark', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']]), group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]), group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']])),
       group('font', 'Font', [['system-ui,sans-serif', 'Device default', 'font-family:system-ui,sans-serif'], ['', 'Clear', 'font-family:"Atkinson Hyperlegible",sans-serif'], [ANDIKA, 'Andika', 'font-family:Andika,sans-serif'], ['Verdana,"DejaVu Sans",sans-serif', 'Verdana', 'font-family:Verdana,sans-serif']])),
