@@ -123,6 +123,7 @@ button:disabled{opacity:.5;cursor:default}
 .tagrows{display:grid;gap:8px;max-height:50vh;overflow:auto;padding:4px}.tagrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center}.tagrow .btns{flex-wrap:nowrap}
 .danger{color:light-dark(#a82020,#ff9a92)}
 .alert{color:light-dark(#a82020,#ff9a92);font-weight:600}
+/* What a window that stays open has just saved, with its Undo (v7.4) */.said{margin:0}.said:empty{display:none}.said .link{margin-left:12px;font-size:inherit}
 .cell-new{color:transparent}.cell-new:hover,.cell-new:focus{color:var(--ink2)}
 .check{display:flex;align-items:center;gap:8px;font-weight:400;margin:8px 0 0}.check input{width:18px;height:18px}
 /* Neck (v4.2): every value is one click. Labels on the left; light blue choices, the chosen one dark blue (David's design, 18 Dec 2026) */
@@ -168,7 +169,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='7.3';
+const VERSION='7.4';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -850,6 +851,17 @@ function toast(text, undo, stay) {
   }, 100);
 }
 function hideToast() { clearInterval(toast.t); $('#toast').hidden = true; }
+// A window that stays open after a change (Variants, Entries; v7.4, David, 21 Dec 2026) says what was saved and has its own Undo,
+// because the window covers the message bar. again(text) draws the window anew after the Undo, with what the Undo said
+function said(text, again, undoable = true) {
+  const p = el('p', { class: 'said', role: 'status' });
+  if (!text) return p;
+  p.append(...[el('span', {}, text), undoable && steps.length && button('Undo', async () => {
+    if (edited()) { $('#dlg').close(); return undo(); }        // a change being typed on Today is saved or dropped first, on the page
+    await undo(); again($('#toast').hidden ? '' : $('#toast').firstChild.textContent);
+  }, { class: 'link', 'aria-label': 'Undo: ' + text })].filter(Boolean));
+  return p;
+}
 
 // A "?" that explains (v6.9, David, 21 Dec 2026): hover only, in one floating box, the same everywhere. It opens when the pointer rests on the "?"
 // for 0.3 s, on a click, or on keyboard focus, and stays open while the pointer is on the "?" or the box. It closes a moment after the pointer
@@ -1279,7 +1291,8 @@ function historyView() {
       el('div', { class: 'actions' }, el('label', { class: 'switch' }, tick, 'Show deleted'), button('Recent changes', () => { RC = newRC(); view = 'Changes'; render(); scrollTo(0, 0); })), count),
     el('div', { class: 'scroll broad', tabindex: 0, role: 'region', 'aria-label': 'History' }, el('table', { class: 'grid' }, el('thead', {}, el('tr', {}, el('th', {}, 'Cycle started'), xs.map(x => el('th', {}, x.name)))), body))];
 }
-// Adds or changes an entry. c is its cycle, or null for an old entry without one. back is where Cancel goes, if not just out of the window
+// Adds or changes an entry. c is its cycle, or null for an old entry without one. back is where Cancel, Save and Delete go, if not just out of the window;
+// after a save it gets the message (v7.4)
 function edit(c, x, old, back) {
   untouched();        // a fresh window, or the same one again after a restore from Earlier versions
   if (!edit.again) openVersions = false; edit.again = false;        // Earlier versions starts closed, and stays open after a restore
@@ -1288,7 +1301,7 @@ function edit(c, x, old, back) {
   sets.fill(e?.s?.length || 3, e?.s);
   const date = undated ? null : el('input', { id: 'ed', type: 'date', required: true, value: e?.d || c.d, max: today() }), done = el('input', { type: 'checkbox', checked: !e || !!e.done }), routine = el('input', { id: 'er', value: e?.r || '' });
   const neck = isNeck ? neckBoxes('enk', e ? e.k : Core.entries(M, x.key).filter(r => r.k).at(-1)?.k) : null;
-  const finish = async (rec, text) => { if (await commit([{ ...rec, id, base }, ...(rec.v && rec.v !== e?.v ? unhide(x, rec.v) : [])], text, { label: `${x.name}: ${text[0].toLowerCase()}${text.slice(1, -1)}` })) d.close(); else msg.textContent = 'Not saved.'; };
+  const finish = async (rec, text) => { if (await commit([{ ...rec, id, base }, ...(rec.v && rec.v !== e?.v ? unhide(x, rec.v) : [])], text, { label: `${x.name}: ${text[0].toLowerCase()}${text.slice(1, -1)}` })) { if (back) back(text); else d.close(); } else msg.textContent = 'Not saved.'; };
   const save = ev => {
     ev.preventDefault();
     const s = sets.read(), r = { ...e, d: date ? date.value : e?.d || c?.d || null, n: note.value.trim(), g: [...chips.tags] };
@@ -1581,16 +1594,19 @@ function exercisesView() {
   return [el('div', { class: 'row', style: 'padding:0 0 16px' }, el('div', {}, el('h1', {}, 'Exercises'), el('p', { class: 'soft' }, 'Archiving takes an exercise out of your cycle and keeps its history.')), button('Add an exercise', () => nameDialog(), { class: 'primary' })),
     el('div', { class: 'cols' }, el('section', { class: 'card' }, el('h2', {}, `In your cycle (${M.active.length})`), M.active.map(row)), el('section', { class: 'card' }, el('h2', {}, `Archived (${M.archived.length})`), M.archived.length ? M.archived.map(row) : el('p', { class: 'soft' }, 'None.')))];
 }
-// All entries of one exercise. Cancel in the edit window comes back here, to the row it was opened from (at)
-function showEntries(x, at) {
+// All entries of one exercise. Cancel, Save and Delete in the edit window come back here, to the row it was opened from (at), with the message (v7.4)
+function showEntries(x, at, note, undoable) {
   const d = $('#dlg'), list = Core.entries(M, x.key).reverse(); untouched();
-  const change = e => e.cyc ? edit(M.cycles.find(c => c.n === e.cyc), x, null, () => showEntries(x, e.id)) : edit(null, x, M.old[x.key].find(o => o.id === e.id), () => showEntries(x, e.id));
+  const to = id => text => showEntries(x, id, text), change = e => e.cyc ? edit(M.cycles.find(c => c.n === e.cyc), x, null, to(e.id)) : edit(null, x, M.old[x.key].find(o => o.id === e.id), to(e.id));
   const row = e => el('tr', {}, [when(e), cellText(x, e) + (e.alt ? ' ⚠ two versions' : ''), e.v || '', e.s || e.done || e.skip ? extra(e) : ''].map(t => el('td', {}, t)), el('td', {}, button('Edit', () => change(e), { 'data-id': e.id, 'aria-label': `Edit ${when(e)}, ${cellText(x, e)}` })));
-  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, x.name), list.length ? el('div', { class: 'scroll entries', tabindex: 0 }, el('table', {}, el('thead', {}, el('tr', {}, ['Date', x.kind === 'secs' ? 'Sets (secs)' : 'Sets', 'Variant', 'Note', ''].map(h => el('th', {}, h)))), el('tbody', {}, list.map(row)))) : el('p', { class: 'soft' }, 'Nothing yet.'), el('div', { class: 'actions' }, button('Close', () => d.close(), { class: 'primary' }))));
+  d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, x.name), list.length ? el('div', { class: 'scroll entries', tabindex: 0 }, el('table', {}, el('thead', {}, el('tr', {}, ['Date', x.kind === 'secs' ? 'Sets (secs)' : 'Sets', 'Variant', 'Note', ''].map(h => el('th', {}, h)))), el('tbody', {}, list.map(row)))) : el('p', { class: 'soft' }, 'Nothing yet.'), said(note, text => showEntries(x, at, text, false), undoable), el('div', { class: 'actions' }, button('Close', () => d.close(), { class: 'primary' }))));
   if (!d.open) d.showModal();
-  if (at) { const b = d.querySelector(`[data-id="${CSS.escape(at)}"]`); b?.focus({ preventScroll: true }); b?.scrollIntoView({ block: 'center' }); }
+  const b = at && d.querySelector(`[data-id="${CSS.escape(at)}"]`);
+  if (b) { b.focus({ preventScroll: true }); b.scrollIntoView({ block: 'center' }); } else if (at) d.querySelector('.actions button').focus();        // the entry was deleted
 }
-function variantsDialog(x) {
+// Stays open after Rename, Merge, Hide and Show, on the new list with the message (v7.4). at is the variant whose row has the keyboard
+function variantsDialog(x, note, at, undoable) {
+  x = M.ex.find(a => a.key === x.key) || x;
   const d = $('#dlg'), all = Core.entries(M, x.key), vs = Core.byUse(all.filter(e => e.v)), shown = vs.filter(v => !hidden(x, v)), msg = el('p', { class: 'alert', role: 'alert' });
   const secs = v => Core.isSecs(x, v), plain = v => v.slice(0, v.length - Core.unit(v).length), many = v => { const k = all.filter(e => e.v === v).length; return k === 1 ? '1 entry' : k + ' entries'; };
   const change = async (from, to, text) => {
@@ -1599,7 +1615,7 @@ function variantsDialog(x) {
     const mine = Object.entries(was).filter(([k, f]) => k.split('|')[2] === x.key && f.variant?.[0] === from);       // unfinished entries follow the new name
     const ok = await commit([...recs, ...(JSON.stringify(vh) === JSON.stringify(x.vh || []) ? [] : [exRecord(x, { vh })])], text, {
       saved: () => mine.forEach(([k, f]) => Store.setDraft(k, { ...f, variant: [to, '', false] })), undone: () => mine.forEach(([k, f]) => { const d = Store.drafts()[k]; if (d?.variant?.[0] === to) Store.setDraft(k, { ...d, variant: f.variant }); }) });
-    if (ok) d.close(); else msg.textContent = 'Not saved.';
+    if (ok) variantsDialog(x, text, to); else msg.textContent = 'Not saved.';
   };
   const ask = (title, body, act, name) => { msg.textContent = ''; untouched(); d.replaceChildren(el('form', { class: 'form', onsubmit: e => { e.preventDefault(); act(); } }, el('h2', { style: 'margin:0' }, title), body, msg, el('div', { class: 'actions' }, el('button', { class: 'primary' }, name), button('Back', list)))); d.querySelector('input,select').focus(); };
   const rename = v => {
@@ -1616,16 +1632,18 @@ function variantsDialog(x) {
     const into = el('select', { id: 'vinto' }, others.map(o => el('option', { value: o }, plain(o))));
     ask(`Merge “${plain(v)}”`, [el('div', {}, el('label', { for: 'vinto' }, 'Merge it into'), into), el('p', { class: 'small soft' }, `${many(v)} will change to the variant you choose. You can undo this straight afterwards, but not later.`)], () => change(v, into.value, `“${plain(v)}” merged into “${plain(into.value)}”: ${many(v)} changed.`), 'Merge');
   };
-  const hide = async v => { const off = hidden(x, v); if (await commit([exRecord(x, { vh: off ? x.vh.filter(h => h !== v) : [...(x.vh || []), v] })], off ? `“${plain(v)}” is back in the list.` : `“${plain(v)}” is hidden. Its history is kept.`)) d.close(); else msg.textContent = 'Not saved.'; };
+  const hide = async v => { const off = hidden(x, v), text = off ? `“${plain(v)}” is back in the list.` : `“${plain(v)}” is hidden. Its history is kept.`; if (await commit([exRecord(x, { vh: off ? x.vh.filter(h => h !== v) : [...(x.vh || []), v] })], text)) variantsDialog(x, text, v); else msg.textContent = 'Not saved.'; };
   function list() {
     msg.textContent = ''; untouched();
     d.replaceChildren(el('div', { class: 'form' }, el('div', {}, el('h2', { style: 'margin:0 0 4px' }, 'Variants of ' + x.name), el('p', { class: 'small soft' }, 'Rename and Merge change all entries of a variant. Hide takes it out of the list when you log, and keeps its history and charts.')),
       vs.length ? el('div', { class: 'vlist' }, vs.map(v => { const others = vs.filter(o => o !== v && secs(o) === secs(v)), off = hidden(x, v), only = !off && shown.length === 1;
         return el('div', { class: 'row' }, el('div', {}, el('b', {}, plain(v)), el('div', { class: 'small soft' }, [many(v), Core.unit(v) && (secs(v) ? 'in seconds' : 'in reps'), off && 'hidden'].filter(Boolean).join(' · '))), el('div', { class: 'btns' },
-          button('Rename', () => rename(v), { 'aria-label': `Rename ${plain(v)}` }), others.length ? button('Merge', () => merge(v, others), { 'aria-label': `Merge ${plain(v)}` }) : null, button(off ? 'Show' : 'Hide', () => hide(v), { 'aria-label': `${off ? 'Show' : 'Hide'} ${plain(v)}`, disabled: only, title: only ? 'At least one variant has to stay in the list' : null }))); }))
-        : el('p', { class: 'soft' }, 'None yet. You can add a variant when you log this exercise.'), msg, el('div', { class: 'actions' }, button('Close', () => d.close(), { class: 'primary' }))));
+          button('Rename', () => rename(v), { 'aria-label': `Rename ${plain(v)}` }), others.length ? button('Merge', () => merge(v, others), { 'aria-label': `Merge ${plain(v)}` }) : null, button(off ? 'Show' : 'Hide', () => hide(v), { 'data-v': v, 'aria-label': `${off ? 'Show' : 'Hide'} ${plain(v)}`, disabled: only, title: only ? 'At least one variant has to stay in the list' : null }))); }))
+        : el('p', { class: 'soft' }, 'None yet. You can add a variant when you log this exercise.'), msg, said(note, text => variantsDialog(x, text, at, false), undoable), el('div', { class: 'actions' }, button('Close', () => d.close(), { class: 'primary' }))));
+    note = '';        // Back from Rename or Merge shows the plain list
   }
-  list(); d.showModal();
+  list(); if (!d.open) d.showModal();
+  if (at) (d.querySelector(`[data-v="${CSS.escape(at)}"]:not(:disabled)`) || d.querySelector('.actions button')).focus();
 }
 function nameDialog(x) {
   const d = $('#dlg'), name = el('input', { id: 'xname', value: x?.name, maxlength: 60, required: true }), msg = el('p', { class: 'alert', role: 'alert' });
