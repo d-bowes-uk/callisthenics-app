@@ -106,7 +106,7 @@ dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);co
 /* History may be wider than the rest of the page, up to the window */
 .broad{width:max-content;min-width:100%;max-width:calc(100vw - 64px);position:relative;left:50%;transform:translateX(-50%);max-height:max(70vh,100vh - 250px)}
 .head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.q{flex:none;width:30px;height:30px;padding:0;border-radius:50%;font-weight:600;line-height:1;color:var(--ink2)}
-.hint{position:fixed;z-index:20;width:min(320px,calc(100vw - 16px));box-sizing:border-box;margin:0;background:var(--card);color:var(--ink);border:1px solid var(--axis);border-radius:12px;padding:12px 16px;font-size:.875rem;line-height:1.45;box-shadow:0 4px 14px rgba(0,0,0,.14)}.hint[hidden]{display:none}.hint p{margin:0}.hint p+p{margin-top:8px}        /* the "?" explanations (v6.9): one floating box, card style, hover only */
+.hint{position:fixed;z-index:20;width:min(320px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;margin:0;background:var(--card);color:var(--ink);border:1px solid var(--axis);border-radius:12px;padding:12px 16px;font-size:.875rem;line-height:1.45;box-shadow:0 4px 14px rgba(0,0,0,.14)}.hint[hidden]{display:none}.hint p{margin:0}.hint p+p{margin-top:8px}        /* the "?" explanations (v6.9): one floating box, card style, hover only */
 #note{field-sizing:content;max-height:12em}        /* one line that grows with the text */
 details{margin-top:14px}summary{cursor:pointer;color:var(--ink2)}details .scroll{max-height:300px;margin-top:8px}
 [hidden]{display:none!important}
@@ -168,7 +168,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='7.1';
+const VERSION='7.2';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -872,7 +872,10 @@ function showHint(q, text) {
   b.hidden = false; HINT.q = q; q.setAttribute('aria-describedby', b.id);
   const r = q.getBoundingClientRect(), w = b.offsetWidth, h = b.offsetHeight, gap = 6, edge = 8;
   b.style.left = Math.max(edge, Math.min(r.left, innerWidth - w - edge)) + 'px';         // just below the "?", or above it if there is no room
-  b.style.top = (r.bottom + gap + h > innerHeight - edge && r.top - gap - h >= edge ? r.top - gap - h : r.bottom + gap) + 'px';
+  // v7.2: below the "?", or above it if only that fits; otherwise moved up just enough to fit the window. A box taller than the window scrolls inside (style.css)
+  const below = r.bottom + gap, above = r.top - gap - h;
+  b.style.top = (below + h <= innerHeight - edge ? below : above >= edge ? above : Math.max(edge, innerHeight - edge - h)) + 'px';
+  b.scrollTop = 0;
 }
 function hideHint() { clearTimeout(HINT.t); HINT.box.hidden = true; HINT.q?.removeAttribute('aria-describedby'); HINT.q = null; }
 const hintLeft = () => { clearTimeout(HINT.t); if (HINT.q) HINT.t = setTimeout(hideHint, 250); };
