@@ -89,7 +89,7 @@ table{border-collapse:collapse;width:100%;font-size:.875rem}th,td{text-align:lef
 .picks{max-height:50vh;overflow:auto}#dlg ul{margin:0;padding-left:20px;display:grid;gap:6px}
 .row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:16px;padding:12px 0;border-top:1px solid var(--line)}.row:first-of-type{border:0}.row>:first-child{flex:1 1 8rem;min-width:0}
 .cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start}
-dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog[closedby]{width:min(780px,92vw)}dialog:has(.settings){width:min(1160px,92vw)}/* Settings: wide enough for Undo message and Motivators side by side, so it fits a laptop screen (v6.3, v6.4); 1078 px from v6.6 so Verdana rows do not wrap; 1140 px from v6.7 for the Moved days switch (Verdana needs 1131); 1160 px from v6.8 for the "?" beside Double days (Verdana needs 1148) */dialog:has(.entries){width:min(720px,92vw)}dialog::backdrop{background:rgba(0,0,0,.4)}
+dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);color:var(--ink);padding:24px;width:min(520px,92vw)}dialog:has(> .ask){width:min(780px,92vw)}dialog:has(.settings){width:min(1160px,92vw)}/* Settings: wide enough for Undo message and Motivators side by side, so it fits a laptop screen (v6.3, v6.4); 1078 px from v6.6 so Verdana rows do not wrap; 1140 px from v6.7 for the Moved days switch (Verdana needs 1131); 1160 px from v6.8 for the "?" beside Double days (Verdana needs 1148) */dialog:has(.entries){width:min(720px,92vw)}dialog::backdrop{background:rgba(0,0,0,.4)}
 .flag{background:var(--warn);border-radius:8px;padding:8px 12px;font-size:.875rem}
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--page);border-radius:10px;padding:10px 12px 10px 18px;display:flex;gap:16px;align-items:center;z-index:9;max-width:92vw}#toast button{background:none;color:inherit;border-color:currentColor;padding:4px 12px}
 #toast{overflow:hidden;width:max-content}#toast button{flex:none}#toast .shut{border:0;padding:0;width:36px;height:36px;margin:-4px -4px -4px -10px;display:grid;place-items:center}.shut svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}#toast .shut:hover{background:color-mix(in srgb,currentColor 18%,transparent)}
@@ -164,11 +164,11 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <header><div class="bar"><div class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14"/><path d="M46.1 17.9A20 20 0 1 0 46.1 46.1" fill="none" stroke-width="6" stroke-linecap="round"/><path d="M24 38L30 31L35 35L42 26" fill="none" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/></svg><strong><span>Callisthenics</span> <span>Tracker</span></strong></div><nav id="nav" aria-label="Main"></nav><div class="tools"><button class="undo" id="undo" hidden></button><button class="gear" id="gear" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-2.88 1.2V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-2.91-1.17l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 3.09 14H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.2-2.91l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 10 3.09V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 2.91 1.2l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 20.91 10H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/></svg></button></div></div></header>
 <div id="notice" role="alert" hidden></div>
 <main id="main"></main>
-<dialog id="dlg"></dialog>
+<dialog id="dlg" closedby="any"></dialog>
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='7.2';
+const VERSION='7.3';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1052,9 +1052,9 @@ function tagsDialog() {
   const arrows = () => [...rows.children].forEach((r, k, all) => { const [up, down] = r.querySelectorAll('button'); up.disabled = !k; down.disabled = k === all.length - 1; });
   const row = old => {
     const k = old ? used[old] || 0 : 0, name = el('input', { value: old || '', maxlength: 30, 'aria-label': old ? `Name of the tag ${old}` : 'Name of the new tag', placeholder: 'New tag' }), what = old || 'the new tag';
-    const move = (e, to) => { const b = e.currentTarget, other = to < 0 ? r.previousElementSibling : r.nextElementSibling; if (to < 0) other.before(r); else other.after(r); dirty = true; arrows(); (b.disabled ? b.parentElement.querySelector('button:not(:disabled)') : b).focus(); };
+    const move = (e, to) => { const b = e.currentTarget, other = to < 0 ? r.previousElementSibling : r.nextElementSibling; if (to < 0) other.before(r); else other.after(r); touched(); arrows(); (b.disabled ? b.parentElement.querySelector('button:not(:disabled)') : b).focus(); };
     const r = el('div', { class: 'tagrow' }, name, el('span', { class: 'small soft' }, k ? `${k} entr${k === 1 ? 'y' : 'ies'}` : ''), el('div', { class: 'btns' }, button('↑', e => move(e, -1), { 'aria-label': `Move ${what} up`, title: 'Move up' }), button('↓', e => move(e, 1), { 'aria-label': `Move ${what} down`, title: 'Move down' }),
-      button('Remove', () => { r.remove(); dirty = true; arrows(); $('#tagadd').focus(); }, { 'aria-label': `Remove ${what}` })));
+      button('Remove', () => { r.remove(); touched(); arrows(); $('#tagadd').focus(); }, { 'aria-label': `Remove ${what}` })));
     r.tag = { old, name }; return r;
   };
   const save = async ev => {
@@ -1281,6 +1281,7 @@ function historyView() {
 }
 // Adds or changes an entry. c is its cycle, or null for an old entry without one. back is where Cancel goes, if not just out of the window
 function edit(c, x, old, back) {
+  untouched();        // a fresh window, or the same one again after a restore from Earlier versions
   if (!edit.again) openVersions = false; edit.again = false;        // Earlier versions starts closed, and stays open after a restore
   const e = c ? c.c[x.key] : old, id = c ? `e|${c.n}|${x.key}` : old.id, undated = !c || c.e, base = Store.map.get(id)?.seen, d = $('#dlg'), isDone = ticked(x), isNeck = x.kind === 'neck', msg = el('p', { class: 'alert', role: 'alert' });
   const sets = setBoxes('es', () => { msg.textContent = ''; }), variant = variantPicker('ev', x, e?.v || usualVariant(x)), chips = tagChips(e?.g), note = el('textarea', { id: 'en', rows: 2 }, e?.n || '');
@@ -1582,7 +1583,7 @@ function exercisesView() {
 }
 // All entries of one exercise. Cancel in the edit window comes back here, to the row it was opened from (at)
 function showEntries(x, at) {
-  const d = $('#dlg'), list = Core.entries(M, x.key).reverse(); dirty = false;
+  const d = $('#dlg'), list = Core.entries(M, x.key).reverse(); untouched();
   const change = e => e.cyc ? edit(M.cycles.find(c => c.n === e.cyc), x, null, () => showEntries(x, e.id)) : edit(null, x, M.old[x.key].find(o => o.id === e.id), () => showEntries(x, e.id));
   const row = e => el('tr', {}, [when(e), cellText(x, e) + (e.alt ? ' ⚠ two versions' : ''), e.v || '', e.s || e.done || e.skip ? extra(e) : ''].map(t => el('td', {}, t)), el('td', {}, button('Edit', () => change(e), { 'data-id': e.id, 'aria-label': `Edit ${when(e)}, ${cellText(x, e)}` })));
   d.replaceChildren(el('div', { class: 'form' }, el('h2', { style: 'margin:0' }, x.name), list.length ? el('div', { class: 'scroll entries', tabindex: 0 }, el('table', {}, el('thead', {}, el('tr', {}, ['Date', x.kind === 'secs' ? 'Sets (secs)' : 'Sets', 'Variant', 'Note', ''].map(h => el('th', {}, h)))), el('tbody', {}, list.map(row)))) : el('p', { class: 'soft' }, 'Nothing yet.'), el('div', { class: 'actions' }, button('Close', () => d.close(), { class: 'primary' }))));
@@ -1600,7 +1601,7 @@ function variantsDialog(x) {
       saved: () => mine.forEach(([k, f]) => Store.setDraft(k, { ...f, variant: [to, '', false] })), undone: () => mine.forEach(([k, f]) => { const d = Store.drafts()[k]; if (d?.variant?.[0] === to) Store.setDraft(k, { ...d, variant: f.variant }); }) });
     if (ok) d.close(); else msg.textContent = 'Not saved.';
   };
-  const ask = (title, body, act, name) => { msg.textContent = ''; dirty = false; d.replaceChildren(el('form', { class: 'form', onsubmit: e => { e.preventDefault(); act(); } }, el('h2', { style: 'margin:0' }, title), body, msg, el('div', { class: 'actions' }, el('button', { class: 'primary' }, name), button('Back', list)))); d.querySelector('input,select').focus(); };
+  const ask = (title, body, act, name) => { msg.textContent = ''; untouched(); d.replaceChildren(el('form', { class: 'form', onsubmit: e => { e.preventDefault(); act(); } }, el('h2', { style: 'margin:0' }, title), body, msg, el('div', { class: 'actions' }, el('button', { class: 'primary' }, name), button('Back', list)))); d.querySelector('input,select').focus(); };
   const rename = v => {
     const name = el('input', { id: 'vname', value: plain(v), maxlength: 60, required: true });
     ask(`Rename “${plain(v)}”`, [el('div', {}, el('label', { for: 'vname' }, 'New name'), name), el('p', { class: 'small soft' }, `This changes ${many(v)} of ${x.name}.` + (Core.unit(v) ? ` It stays measured in ${secs(v) ? 'seconds' : 'reps'}.` : ''))], () => {
@@ -1617,7 +1618,7 @@ function variantsDialog(x) {
   };
   const hide = async v => { const off = hidden(x, v); if (await commit([exRecord(x, { vh: off ? x.vh.filter(h => h !== v) : [...(x.vh || []), v] })], off ? `“${plain(v)}” is back in the list.` : `“${plain(v)}” is hidden. Its history is kept.`)) d.close(); else msg.textContent = 'Not saved.'; };
   function list() {
-    msg.textContent = ''; dirty = false;
+    msg.textContent = ''; untouched();
     d.replaceChildren(el('div', { class: 'form' }, el('div', {}, el('h2', { style: 'margin:0 0 4px' }, 'Variants of ' + x.name), el('p', { class: 'small soft' }, 'Rename and Merge change all entries of a variant. Hide takes it out of the list when you log, and keeps its history and charts.')),
       vs.length ? el('div', { class: 'vlist' }, vs.map(v => { const others = vs.filter(o => o !== v && secs(o) === secs(v)), off = hidden(x, v), only = !off && shown.length === 1;
         return el('div', { class: 'row' }, el('div', {}, el('b', {}, plain(v)), el('div', { class: 'small soft' }, [many(v), Core.unit(v) && (secs(v) ? 'in seconds' : 'in reps'), off && 'hidden'].filter(Boolean).join(' · '))), el('div', { class: 'btns' },
@@ -1686,7 +1687,6 @@ async function settings() {
     name.addEventListener('change', rename); last();
   }
   d.replaceChildren(el('div', { class: 'form settings' }, el('h2', { style: 'margin:0' }, 'Settings'), parts, el('p', { class: 'small soft' }, 'Callisthenics Tracker, version ' + VERSION), el('div', { class: 'actions foot' }, button('Done', () => d.close(), { class: 'primary' }), button('Default settings', reset), told)));
-  d.setAttribute('closedby', 'any');          // a click outside closes Settings. Other windows hold typing, so they stay open
   if (!d.open) d.showModal();
   d.scrollTop = 0;
 }
@@ -1698,7 +1698,7 @@ async function fresh() {
   if (await Store.refresh()) { sync(); if (!$('#kg')?.value) render(); }
   notice(); if (Store.problem) throw new Error('Saving is off until the problem shown at the top is fixed');
 }
-function ask(...kids) { const d = $('#dlg'); d.replaceChildren(el('div', { class: 'form' }, kids)); d.setAttribute('closedby', 'any'); if (!d.open) d.showModal(); d.scrollTop = 0; d.querySelector('.actions button:last-child').focus(); }
+function ask(...kids) { const d = $('#dlg'); d.replaceChildren(el('div', { class: 'form ask' }, kids)); if (!d.open) d.showModal(); d.scrollTop = 0; d.querySelector('.actions button:last-child').focus(); }
 async function restoreList() {
   const msg = el('p', { class: 'alert', role: 'alert' }), list = el('div', { class: 'picks' });
   ask(el('div', {}, el('h2', { style: 'margin:0 0 4px' }, 'Restore a backup'), el('p', { class: 'small soft' }, 'Choose one to see what would change. Nothing happens yet.'), el('p', { class: 'small soft' }, 'Kept: every backup from the past 2 weeks, then one a week up to 3 months old, then one a month. Older ones are removed by themselves.')), list, msg, el('div', { class: 'actions' }, button('Back', settings)));
@@ -1834,9 +1834,12 @@ async function look(always) {
 addEventListener('focus', () => look());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) look(); });
 // Today keeps what you type. The other forms do not, so the browser asks before closing.
+// A click outside a window closes it (v7.3), unless something typed or changed in it is not saved yet. Esc always closes it
 let dirty = false;
-for (const type of ['input', 'click']) $('#dlg').addEventListener(type, e => { if (e.target.closest(type === 'input' ? 'form' : 'form .chips button, form .setbtn')) dirty = true; });
-$('#dlg').addEventListener('close', () => { hideHint(); if ($('#dlg').open) return; dirty = false; $('#dlg').removeAttribute('closedby'); });        // another window may have opened in its place
+function touched() { dirty = true; $('#dlg').setAttribute('closedby', 'closerequest'); }
+function untouched() { dirty = false; $('#dlg').setAttribute('closedby', 'any'); }
+for (const type of ['input', 'click']) $('#dlg').addEventListener(type, e => { if (e.target.closest(type === 'input' ? 'form' : 'form .chips button, form .setbtn, form .pm')) touched(); });
+$('#dlg').addEventListener('close', () => { hideHint(); if (!$('#dlg').open) untouched(); });        // another window may have opened in its place
 addEventListener('beforeunload', e => { if (busy || dirty || edited() || $('#kg')?.value || !kept && formId && worth(Store.drafts()[formId])) e.preventDefault(); });
 $('#gear').onclick = settings;
 $('#undo').onclick = e => { if (e.detail < 2) undo(); };         // a double-click undoes one change, not two
