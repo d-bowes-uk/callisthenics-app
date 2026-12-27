@@ -159,6 +159,15 @@ dialog:has(.neckform){width:min(720px,92vw)}
 .changes .c-tick{width:2.75em}.changes .c-when{width:8.5em}.changes .c-kind{width:10em}.changes .c-what{width:10em}.changes .c-where{width:7.5em}.changes .c-act{width:14.5em}
 .versions .vt{display:flex;align-items:center;gap:8px}.versions .q{width:24px;height:24px;font-size:.8rem}
 .settings legend .q{width:22px;height:22px;margin:-3px 0 -3px 6px;font-size:.8rem;vertical-align:middle}
+/* Achievements (v7.6): round badges on Progress and the Saved card, each with a hover box like the "?" boxes, and small ones on the message bar */
+.ach h3{font-size:.9rem;font-weight:400;color:var(--ink2);margin:16px 0 8px}.ach h2:focus{outline:none}
+.howfar{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:8px 0 18px}.howfar i{display:block;height:100%;background:var(--s1);border-radius:5px}
+.bdgs{display:flex;flex-wrap:wrap;gap:10px 14px}.pic{display:block;flex:none}.pic svg{display:block;width:100%;height:100%}
+.bdg{position:relative;flex:none;width:66px;height:66px;padding:0;border:0;border-radius:50%;background:none}.bdg .pic{width:100%;height:100%}.bdg[aria-describedby],.bdg:focus-visible{outline:3px solid var(--s1);outline-offset:3px}
+.bdg i{position:absolute;right:-6px;bottom:-3px;font:700 .75rem/18px var(--font);background:var(--card);border:1px solid var(--axis);border-radius:10px;padding:0 6px}
+.saved .bdg{width:46px;height:46px}.saved dt.mid{align-self:center}
+.hint.about{width:min(370px,calc(100vw - 16px));display:flex;gap:14px;align-items:flex-start}.hint.about[hidden]{display:none}.hint.about .pic{width:84px;height:84px}.hint.about b{font-size:1rem}.hint.about p+p{margin-top:6px}
+.newb{white-space:nowrap}.newb .pic{display:inline-block;vertical-align:middle;width:34px;height:34px;margin:-4px 7px -4px 0}#toast .newb .link{padding:0;color:inherit;font-size:inherit;font-weight:700;text-underline-offset:3px}
 </style>
 </head>
 <body>
@@ -169,11 +178,12 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='7.5';
+const VERSION='7.6';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
-     x|push-ups        an exercise: name, o (order), kind (reps, secs or done), arch, vh (variants hidden from the list)
+     x|push-ups        an exercise: name, o (order), kind (reps, secs or done), arch, vh (variants hidden from the list),
+                       add (from v7.6: the day it was added to the cycle, or came back from the archive; older ones have none)
      e|163|push-ups    one exercise in one cycle: d (day), s (sets), v (variant), g (tags), n (note), skip, done, r (routine), k (neck, below)
      o|bicep-push-ups|001   an old entry without a date, from the spreadsheet's archive tab
      c|163             a cycle from the spreadsheet: d (start), e (1 = no date in the spreadsheet), n (comment)
@@ -469,31 +479,100 @@ const Core = (() => {
      unless that would leave an earlier missed day that no later double day can reach while a later one could take the nearest, so as many days as possible are covered.
      A catch-up afterwards counts too, so a broken streak comes back once the double day is saved. Today is never a moved day until it is over. */
   const STREAKS = '2026-12-16', REACH = 3;
-  function streaks(m, today, allowed = 2, moved = true) {
-    const per = new Map();          // date: the exercises saved that day
-    for (const c of m.cycles) if (!c.e) for (const [k, e] of Object.entries(c.c)) if (e.d && !e.skip && e.d >= STREAKS && e.d <= today) { if (!per.has(e.d)) per.set(e.d, new Set()); per.get(e.d).add(k); }
-    const done = new Set(per.keys()), cover = new Map(), by = new Map();          // cover: moved day to its double day; by: double day to the day it covers
-    const doubles = [...per.keys()].filter(d => per.get(d).size > 1).sort(), near = (a, b) => Math.abs(ms(a) - ms(b)) <= REACH * DAY;
-    if (moved) doubles.forEach((d2, i) => {
+  // The workouts that count: done (not skipped) from STREAKS on and not after today, in date order; on the same day, in cycle and exercise order
+  function counted(m, today) {
+    const order = new Map(m.ex.map((x, i) => [x.key, i])), out = [];
+    for (const c of m.cycles) if (!c.e) for (const [key, e] of Object.entries(c.c)) if (e.d && !e.skip && e.d >= STREAKS && e.d <= today) out.push({ id: e.id, d: e.d, n: c.n, key, o: order.get(key) ?? 1e6, e });
+    return out.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.n - b.n || a.o - b.o || (a.key < b.key ? -1 : 1));
+  }
+  // Days as whole numbers, so that achievements() can work a streak out many times over
+  const dayNo = d => ms(d) / DAY, dayOf = k => new Date(k * DAY).toISOString().slice(0, 10);
+  const addDay = (per, { d, key }) => { const k = dayNo(d), xs = per.get(k); if (xs) xs.add(key); else per.set(k, new Set([key])); return per; };
+  // per: day → the exercises done that day, in date order. end: today
+  function runStreaks(per, end, allowed, moved) {
+    const start = dayNo(STREAKS), cover = new Map(), by = new Map(), doubles = [];          // cover: moved day to its double day; by: double day to the day it covers
+    if (moved) for (const [k, xs] of per) if (xs.size > 1) doubles.push(k);
+    doubles.forEach((d2, i) => {
       const free = [];
-      for (let k = -REACH; k <= REACH; k++) { const d = new Date(ms(d2) + k * DAY).toISOString().slice(0, 10); if (d >= STREAKS && d < today && !done.has(d) && !cover.has(d)) free.push(d); }
+      for (let d = Math.max(start, d2 - REACH); d <= d2 + REACH && d < end; d++) if (!per.has(d) && !cover.has(d)) free.push(d);
       if (!free.length) return;
-      const later = doubles.slice(i + 1), first = free[0], nearest = free.reduce((a, b) => Math.abs(ms(b) - ms(d2)) < Math.abs(ms(a) - ms(d2)) ? b : a);
-      const d = !later.some(x => near(x, first)) && later.some(x => near(x, nearest)) ? first : nearest;
+      const near = d => { for (let j = i + 1; j < doubles.length && doubles[j] <= d + REACH; j++) if (doubles[j] >= d - REACH) return true; return false; };          // a later double day can take d
+      const first = free[0], nearest = free.reduce((a, b) => Math.abs(b - d2) < Math.abs(a - d2) ? b : a), d = !near(first) && near(nearest) ? first : nearest;
       cover.set(d, d2); by.set(d2, d);
     });
     let now = 0, since = null, rests = [], best = 0, bestFrom = null, bestTo = null;
-    for (let t = ms(STREAKS); t <= ms(today); t += DAY) {
-      const d = new Date(t).toISOString().slice(0, 10);
-      if (done.has(d)) { if (!now) { since = d; rests = []; } if (++now >= best) { best = now; bestFrom = since; bestTo = d; } }
-      else if (now && d !== today && !cover.has(d)) { rests = rests.filter(r => r > t - 14 * DAY); rests.push(t); if (rests.length > allowed) { now = 0; since = null; rests = []; } }
+    for (let d = start; d <= end; d++) {
+      if (per.has(d)) { if (!now) { since = d; rests = []; } if (++now >= best) { best = now; bestFrom = since; bestTo = d; } }
+      else if (now && d !== end && !cover.has(d)) { rests = rests.filter(r => r > d - 14); rests.push(d); if (rests.length > allowed) { now = 0; since = null; rests = []; } }
     }
-    const left = allowed - (now ? rests.filter(r => r > ms(today) - 14 * DAY).length : 0);
+    return { now, since, best, bestFrom, bestTo, left: allowed - (now ? rests.filter(r => r > end - 14).length : 0), cover, by };
+  }
+  function streaks(m, today, allowed = 2, moved = true) {
+    const per = counted(m, today).reduce(addDay, new Map()), end = dayNo(today), s = runStreaks(per, end, allowed, moved), { cover, by } = s, day = k => k == null ? null : dayOf(k);
     // The last 14 days, oldest first: 'done', 'moved', 'rest' or 'today' (today with nothing saved yet); none before STREAKS.
     // A moved day has `to`, the double day that covers it; that double day has `covers`
     const days = [];
-    for (let k = 13; k >= 0; k--) { const t = ms(today) - k * DAY, d = new Date(t).toISOString().slice(0, 10); if (d >= STREAKS) days.push(done.has(d) ? { d, is: 'done', ...(by.has(d) && { covers: by.get(d) }) } : cover.has(d) ? { d, is: 'moved', to: cover.get(d) } : { d, is: d === today ? 'today' : 'rest' }); }
-    return { now, since, left, best, bestFrom, bestTo, days };
+    for (let k = Math.max(dayNo(STREAKS), end - 13); k <= end; k++) { const d = dayOf(k); days.push(per.has(k) ? { d, is: 'done', ...(by.has(k) && { covers: dayOf(by.get(k)) }) } : cover.has(k) ? { d, is: 'moved', to: dayOf(cover.get(k)) } : { d, is: k === end ? 'today' : 'rest' }); }
+    return { now: s.now, since: day(s.since), left: s.left, best: s.best, bestFrom: day(s.bestFrom), bestTo: day(s.bestTo), days };
+  }
+  /* Achievements (v7.6, David, 27 Dec 2026). Worked out from the saved workouts each time; nothing about them is saved, so an edit or a delete can take a badge
+     away and Undo brings it back. Only the workouts of counted() count: earlier ones are not even the best to beat.
+     Comes back as one line for each of the 26 badges, in the order of BADGES: { kind, n, earned, have, of }. earned has one item for each time it was earned,
+     oldest first: { id, d, at, key, v, y }: the entry and day that earned it, its place in date order, and for some the exercise, variant and number.
+     have (and of) say how far a badge that is still locked has got. from is the first month that can be a Best month. */
+  const BADGES = [['month', 15], ['month', 20], ['month', 25], ['year', 100], ['year', 150], ['year', 200], ['year', 250], ['streak', 10], ['streak', 25], ['streak', 50], ['streak', 100],
+    ['three'], ['strong'], ['best'], ['total'], ['bmonth'], ['sessions', 100], ['sessions', 250], ['sessions', 500], ['sessions', 1000], ['sessions', 2000], ['cycle', 1], ['cycle', 5], ['cycle', 10], ['cycle', 25], ['cycle', 50]];
+  const BARS = 3, RISES = 3, STRONG = 5;          // workouts that set the bar for a best, rises in a row, exercises beaten in a cycle
+  // The month after three full ones, counted from STREAKS: April 2027
+  const BEST_MONTH = (() => { const [y, m] = STREAKS.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + 4, 1)).toISOString().slice(0, 7); })();
+  function achievements(m, today, allowed = 2, moved = true) {
+    const all = counted(m, today), out = new Map(BADGES.map(([kind, n]) => [kind + (n || ''), { kind, n, earned: [], have: 0, of: n }]));
+    const give = (name, w, at, more) => out.get(name)?.earned.push({ id: w.id, d: w.d, at, ...more });
+    const months = {}, years = {}, same = new Map(), beaten = {}, topped = new Set();
+    all.forEach((w, i) => {
+      const { e, key } = w, mon = w.d.slice(0, 7), yr = w.d.slice(0, 4);
+      months[mon] = (months[mon] || 0) + 1; give('month' + months[mon], w, i);
+      years[yr] = (years[yr] || 0) + 1; give('year' + years[yr], w, i);
+      give('sessions' + (i + 1), w, i);
+      if (mon >= BEST_MONTH && !topped.has(mon) && months[mon] > Math.max(0, ...Object.keys(months).filter(k => k < mon).map(k => months[k]))) { topped.add(mon); give('bmonth', w, i, { y: months[mon] }); }
+      if (!e.s?.length) return;
+      // The same exercise and the same variant only
+      const v = e.v || 'Standard', group = key + '|' + v, total = sum(e.s), set = Math.max(...e.s), g = same.get(group) || { count: 0, last: Infinity, run: 0, set: 0, total: 0 };
+      if (total > g.last) {
+        if (++g.run === RISES) { give('three', w, i, { key, v, y: total }); g.run = 0; }
+        beaten[w.n] = (beaten[w.n] || 0) + 1; if (beaten[w.n] === STRONG) give('strong', w, i);
+      } else g.run = 0;
+      if (g.count >= BARS && set > g.set) give('best', w, i, { key, v, y: set });
+      if (g.count >= BARS && total > g.total) give('total', w, i, { key, v, y: total });
+      same.set(group, { count: g.count + 1, last: total, run: g.run, set: Math.max(g.set, set), total: Math.max(g.total, total) });
+    });
+    // Streaks: earned when the best streak on the Streak card is long enough. The workout that earned it is the first one with which the streak gets there,
+    // which can be a double day that covers a missed day before it. So the workouts are added one at a time, up to the last level earned
+    const now = runStreaks(all.reduce(addDay, new Map()), dayNo(today), allowed, moved), levels = BADGES.filter(([kind, n]) => kind === 'streak' && now.best >= n).map(([, n]) => n), per = new Map();
+    for (let i = 0; i < all.length && levels.length; i++) {
+      addDay(per, all[i]); if (per.size < levels[0]) continue;
+      const { best } = runStreaks(per, dayNo(all[i].d), allowed, moved);
+      while (levels.length && best >= levels[0]) give('streak' + levels.shift(), all[i], i);
+    }
+    /* Full cycles: a workout that counts for every exercise in the list, nothing skipped. Archived exercises are ignored, and so is one that was added, or came back
+       from the archive, on or after the last day of the cycle. An exercise without that day (add) counts from the first cycle that has it, or in the latest
+       cycle if none has it yet. */
+    const place = new Map(all.map((w, i) => [w.id, i])), first = {};
+    for (const c of m.cycles) for (const k of Object.keys(c.c)) first[k] ??= c.n;
+    const full = [];
+    for (const c of m.cycles) {
+      const ends = m.active.map(x => c.c[x.key]).filter(Boolean).map(e => e.d || '').sort().at(-1); if (!ends) continue;
+      const list = m.active.filter(x => c.c[x.key] || !(x.add ? x.add >= ends : (first[x.key] ?? m.cycles.at(-1).n) > c.n)).map(x => place.get(c.c[x.key]?.id));
+      if (list.length && list.every(i => i != null)) full.push(Math.max(...list));
+    }
+    full.sort((a, b) => a - b).forEach((i, k) => give('cycle' + (k + 1), all[i], i));
+    const set = (kind, have, of) => { for (const b of out.values()) if (b.kind === kind) { b.have = have; if (of != null) b.of = of; } };
+    const mon = today.slice(0, 7), groups = [...same.values()];
+    set('month', months[mon] || 0); set('year', years[today.slice(0, 4)] || 0); set('streak', now.now); set('sessions', all.length); set('cycle', full.length);
+    set('three', Math.max(0, ...groups.map(g => g.run)), RISES); set('strong', beaten[m.cycles.at(-1)?.n] || 0, STRONG);
+    set('bmonth', months[mon] || 0, Math.max(0, ...Object.keys(months).filter(k => k < mon).map(k => months[k])));
+    set('best', Math.max(0, ...groups.map(g => g.count)), BARS); set('total', Math.max(0, ...groups.map(g => g.count)), BARS);
+    return [...out.values()];
   }
   // A smoothed average of the weight: at each moment, a straight line fitted to the daily values up to `half` days either side, where nearer days count most.
   // Each value counts for every day until the next one, so a month with many weigh-ins does not weigh more than a month with one. It starts at `from` (using the days just before it) and ends at the last weigh-in.
@@ -510,7 +589,7 @@ const Core = (() => {
     return Array.from({ length: n + 1 }, (_, k) => { const t = start + Math.round((last - start) / DAY * k / n) * DAY; return [t, at(t)]; });
   }
 
-  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, renames, deleted, changes, netChanges, bulk, undoChanges, undoLines, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, thin, sessions, STREAKS, streaks, smooth, neckRows, neckText, rung };
+  return { APP, FORMAT, DAY, KEEP, sum, iso, ms, slug, readFile, writeFile, merge, restore, kept, keep, versions, renames, deleted, changes, netChanges, bulk, undoChanges, undoLines, same, model, next, spot, entries, withSets, byUse, isSecs, unit, renameVariant, swapTags, renameTags, project, monday, weekYear, thin, sessions, STREAKS, streaks, BEST_MONTH, achievements, smooth, neckRows, neckText, rung };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 
@@ -794,6 +873,41 @@ function neckChart({series,rows,marks=[],unit='',from,label}){
   let w=0;new ResizeObserver(()=>{if(box.clientWidth&&box.clientWidth!==w){w=box.clientWidth;draw();}}).observe(box);return box;
 }
 
+/* The badge pictures (v7.6), drawn by Claude and approved by David on 27 Dec 2026: round, one colour for each type of achievement.
+   Badges.draw(kind, n, locked) returns the SVG as text. The kinds are those of Core.achievements; n is the number in the picture, if it has one. */
+const Badges = (() => {
+  const LINE = 'fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"', FILL = 'fill="currentColor"';
+  const text = (t, x, y, size, fill = 'currentColor') => `<text x="${x}" y="${y}" font-size="${size}" text-anchor="middle" font-weight="700" fill="${fill}">${t}</text>`;
+  const star = (cx, cy, r) => {
+    let p = '';
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * .44 : r; p += (i ? 'L' : 'M') + (cx + q * Math.cos(a)).toFixed(1) + ' ' + (cy + q * Math.sin(a)).toFixed(1); }
+    return `<path d="${p}Z" ${FILL}/>`;
+  };
+  const calendar = `<rect x="18" y="23" width="64" height="59" rx="7" ${LINE} stroke-width="5"/><path d="M18 30a7 7 0 0 1 7-7h50a7 7 0 0 1 7 7v9H18z" ${FILL}/><path d="M34 15v13M66 15v13" ${LINE} stroke-width="6"/>`;
+  const ring = `<path d="M73.3 30.5A30 30 0 1 0 80 50" ${LINE} stroke-width="7"/><path d="M76 15.5V33H58.5" ${LINE} stroke-width="7"/>`;
+  const crown = `<path d="M22 68L15 32L35 48L50 22L65 48L85 32L78 68Z" ${FILL} stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><path d="M23 82H77" ${LINE} stroke-width="8"/>`;
+  const PICTURE = {
+    month: n => calendar + text(n, 50, 72, 30),
+    year: n => `<path d="M36 14H86V60M27 25H75V72" ${LINE} stroke-width="5"/><rect x="13" y="36" width="54" height="50" rx="6" ${FILL}/>` + text(n, 40, 70, 26, 'var(--bg)'),
+    streak: n => `<path d="M52 4C55 21 82 34 82 62C82 82 68 95 50 95C32 95 18 82 18 62C18 48 26 40 31 29C34 36 37 40 42 42C46 30 45 16 52 4Z" ${FILL}/>` + text(n, 50, 79, n > 99 ? 27 : 31, 'var(--bg)'),
+    three: () => `<path d="M24 82V66M47 82V54M70 82V42" stroke="currentColor" stroke-width="15"/><path d="M19 49L68 20M57 17L70 18.5L64 31" ${LINE} stroke-width="5.5"/>`,
+    strong: () => ring + `<path d="M49 64V38M38 48L49 37L60 48" ${LINE} stroke-width="7"/>`,
+    best: () => `<path d="M31 16H69V38C69 53 61 60 50 60C39 60 31 53 31 38Z" ${FILL}/><path d="M31 23H17C17 38 24 45 34 46M69 23H83C83 38 76 45 66 46" ${LINE} stroke-width="6"/><path d="M50 58V74" ${LINE} stroke-width="8"/><path d="M34 83H66" ${LINE} stroke-width="9"/>`,
+    total: () => `<path d="M38 46H62V84H38ZM12 60H35V84H12ZM65 68H88V84H65Z" ${FILL}/>` + star(50, 25, 17),
+    bmonth: () => calendar + `<g transform="translate(50 61) scale(.4) translate(-50 -50)">${crown}</g>`,
+    sessions: n => `<path d="M34 42C22 6 78 6 66 42" ${LINE} stroke-width="8"/><circle cx="50" cy="64" r="30" ${FILL}/>` + text(n, 50, n > 999 ? 72 : 73, n > 999 ? 22 : 27, 'var(--bg)'),
+    cycle: n => ring + text(n, 49, 60, 28),
+  };
+  // Consistency, improvement, all-time best, lifetime total
+  const COLOUR = { month: '#0a7f9e', year: '#0a7f9e', streak: '#0a7f9e', three: '#2b8a1f', strong: '#2b8a1f', best: '#d0263f', total: '#d0263f', bmonth: '#d0263f', sessions: '#7a35e0', cycle: '#7a35e0' };
+  const draw = (kind, n = '', locked = false) => {
+    const bg = locked ? 'light-dark(#ececec,#2b2b2b)' : COLOUR[kind], fg = locked ? 'light-dark(#8d8d8d,#7d7d7d)' : '#fff';
+    return `<svg viewBox="0 0 100 100" aria-hidden="true" style="color:${fg};--bg:${bg}"><circle cx="50" cy="50" r="49" style="fill:${bg}"/><circle cx="50" cy="50" r="43" fill="none" stroke="currentColor" stroke-width="2" opacity=".55"/><g transform="translate(50 50) scale(.7) translate(-50 -50)">${PICTURE[kind](n)}</g></svg>`;
+  };
+  return { draw, COLOUR };
+})();
+if (typeof module !== 'undefined') module.exports = Badges;
+
 /* ---------- Helpers ---------- */
 const { DAY, sum, ms } = Core, $ = s => document.querySelector(s), today = () => Core.iso(new Date());
 const day = (t, o) => new Date(t).toLocaleDateString('en-GB', { ...o, timeZone: 'UTC' });
@@ -801,7 +915,7 @@ const fmt = s => day(ms(s), { day: 'numeric', month: 'short', year: 'numeric' })
 const el = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    if (k.startsWith('on')) { if (v) e.addEventListener(k.slice(2), v); }
     else if (k === 'class') e.className = v;
     else if (v === true) e.setAttribute(k, '');
     else if (v !== false && v != null) e.setAttribute(k, v);
@@ -869,20 +983,24 @@ function said(text, again, undoable = true) {
 const HINT = { q: null, t: 0, box: el('div', { class: 'hint', id: 'hint', role: 'tooltip', hidden: true }) };
 function hintButton(label, ...lines) {
   const text = lines.filter(Boolean); if (!text.length) return null;
-  const q = button('?', () => showHint(q, text), { class: 'q', 'aria-label': label });
-  q.addEventListener('pointerenter', () => { clearTimeout(HINT.t); if (HINT.q !== q) HINT.t = setTimeout(() => showHint(q, text), 300); });
+  return hinted(button('?', null, { class: 'q', 'aria-label': label }), () => text.flatMap(t => t.split('\n')).map(t => el('p', {}, t)));         // each \n starts a new short paragraph (v7.1)
+}
+// Gives a button its floating box. text() makes what is in it; cls is for a box with its own look (the badges, v7.6)
+function hinted(q, text, cls) {
+  q.addEventListener('click', () => showHint(q, text, cls));
+  q.addEventListener('pointerenter', () => { clearTimeout(HINT.t); if (HINT.q !== q) HINT.t = setTimeout(() => showHint(q, text, cls), 300); });
   q.addEventListener('pointerleave', hintLeft);
-  q.addEventListener('focus', () => showHint(q, text));
+  q.addEventListener('focus', () => showHint(q, text, cls));
   q.addEventListener('blur', () => { if (HINT.q === q && !q.matches(':hover') && !HINT.box.matches(':hover')) hideHint(); });
   return q;
 }
-function showHint(q, text) {
+function showHint(q, text, cls) {
   clearTimeout(HINT.t); if (!q.isConnected) return;
   const b = HINT.box; if (HINT.q) HINT.q.removeAttribute('aria-describedby');
   (q.closest('dialog') || document.body).append(b);         // inside the window it explains, so it shows above that window and the pointer can rest on it
-  b.replaceChildren(...text.flatMap(t => t.split('\n')).map(t => el('p', {}, t)));         // each \n starts a new short paragraph (v7.1)
+  b.className = cls ? 'hint ' + cls : 'hint'; b.replaceChildren(...text());
   b.hidden = false; HINT.q = q; q.setAttribute('aria-describedby', b.id);
-  const r = q.getBoundingClientRect(), w = b.offsetWidth, h = b.offsetHeight, gap = 6, edge = 8;
+  const r = q.getBoundingClientRect(), w = b.offsetWidth, h = b.offsetHeight, gap = cls ? 9 : 6, edge = 8;
   b.style.left = Math.max(edge, Math.min(r.left, innerWidth - w - edge)) + 'px';         // just below the "?", or above it if there is no room
   // v7.2: below the "?", or above it if only that fits; otherwise moved up just enough to fit the window. A box taller than the window scrolls inside (style.css)
   const below = r.bottom + gap, above = r.top - gap - h;
@@ -900,13 +1018,15 @@ const explain = e => e.name === 'NotAllowedError' ? 'The browser has closed acce
 
 // Saves to disk first. The screen changes only once the save has worked, so nothing typed is lost if it fails.
 // saved and undone run between saving and redrawing the screen. label is what the Undo button calls this change.
-async function commit(recs, text, { saved, undone, label = text.split(/\.(?:\s|$)/)[0] } = {}) {
+// workout is the id of the workout being saved: the message then names the badges it brought (v7.6). Undo, restores and the rest never do.
+async function commit(recs, text, { saved, undone, label = text.split(/\.(?:\s|$)/)[0], workout } = {}) {
   if (busy) return false;
+  const had = workout && achieving() && badges();
   const ok = await write(recs, before => {
     steps.push({ label, undone, recs: recs.map(({ id }, i) => ({ id, was: before[i], mine: before[i]?.alt?.by === Store.prefs.device, from: mark(before[i]), now: mark(Store.map.get(id)) })) });
     saved?.();
   });
-  if (ok) toast(text, undo);
+  if (ok) toast(had ? [text, ...newBadges(had, workout)] : text, undo);
   return ok;
 }
 async function write(recs, then, not = 'Not saved. ') {
@@ -1148,6 +1268,63 @@ function streakCard() {
     el('p', {}, el('b', {}, nDays(s.now)), el('span', { class: 'soft' }, ' · ', s.now ? (s.left === 1 ? '1 rest day left' : s.left + ' rest days left') : 'your next exercise starts a new one')),
     el('ol', { class: 'days', 'aria-label': 'The last 14 days' }, s.days.map(x => { const t = `${short(x.d)}: ${what(x)}`; return el('li', { class: kind(x), title: t }, el('span', { class: 'sr' }, t)); })));
 }
+/* Achievements (v7.6, David, 27 Dec 2026): the rules are in Core.achievements, the pictures in badges.js. Settings can switch them off; nothing is lost. */
+const achieving = () => (Store.prefs.ach ?? LOOK.ach[0]) === 'on';
+let worked = {};                       // the badges worked out last, kept until the data, the day or the streak settings change
+function badges() {
+  const rest = +(Store.prefs.rest ?? LOOK.rest[0]), moved = (Store.prefs.moved ?? LOOK.moved[0]) === 'on', d = today();
+  if (worked.M !== M || worked.d !== d || worked.rest !== rest || worked.moved !== moved) worked = { M, d, rest, moved, list: Core.achievements(M, d, rest, moved) };
+  return worked.list;
+}
+// The name of each achievement and how it is earned
+const num = n => n.toLocaleString('en-GB');
+const AWARD = {
+  month: ['Active month', n => `${n} sessions in a calendar month.`], year: ['Active year', n => `${n} sessions in a calendar year.`], streak: ['Streak', n => `A streak of ${n} days.`],
+  three: ['Three in a row', () => 'Your total for an exercise goes up three times running.'], strong: ['Strong cycle', () => 'You beat last time’s total in 5 or more exercises in one cycle.'],
+  best: ['Best set', () => 'Your highest single set in an exercise.'], total: ['Best total', () => 'Your highest total of all sets in one session of an exercise.'], bmonth: ['Best month', () => 'Your most sessions in a calendar month.'],
+  sessions: ['Sessions', n => `${num(n)} sessions in total.`], cycle: ['Full cycles', n => n === 1 ? 'A cycle with nothing skipped.' : `${n} cycles with nothing skipped.`],
+};
+const badgeName = b => AWARD[b.kind][0] + (b.n ? ': ' + num(b.n) : '');
+// What an earned badge was for: 23 reps, or 21 sessions for Best month
+const amount = (b, a) => { const x = a.key && M.ex.find(x => x.key === a.key), one = a.y === 1; return !a.y ? '' : b.kind === 'bmonth' ? `${a.y} sessions` : `${num(a.y)} ${x && Core.isSecs(x, a.v) ? one ? 'second' : 'seconds' : one ? 'rep' : 'reps'}`; };
+function badgeStatus(b) {
+  const a = b.earned.at(-1), times = b.earned.length;
+  if (a) { const what = [a.key && (M.ex.find(x => x.key === a.key)?.name || a.key), amount(b, a)].filter(Boolean).join(', '); return times > 1 ? `Earned ${num(times)} times. Latest: ${what ? what + ', ' : ''}${fmt(a.d)}.` : `Earned ${what ? `${fmt(a.d)}: ${what}` : fmt(a.d)}.`; }
+  const far = `${num(b.have)} of ${num(b.of || 0)} so far`, when = { month: ' this month', year: ' this year', strong: ' in this cycle' }[b.kind] || '';
+  if (b.kind === 'best' || b.kind === 'total') return 'Not earned yet.' + (b.have < b.of ? ' It can be earned from your fourth workout of the same exercise and variant.' : '');
+  if (b.kind === 'bmonth') return 'Not earned yet. ' + (today().slice(0, 7) < Core.BEST_MONTH ? `It can be earned from ${day(ms(Core.BEST_MONTH + '-01'), { month: 'long', year: 'numeric' })}.` : `${b.have} so far this month, and ${b.of} to beat.`);
+  return `Not earned yet. ${far}${when}.`;
+}
+const picture = (b, locked) => { const s = el('span', { class: 'pic' }); s.innerHTML = Badges.draw(b.kind, b.n, locked); return s; };         // the text comes from badges.js only
+// A badge with its hover box: hover, click or keyboard focus, like the "?" boxes
+function badgeButton(b, many) {
+  const times = b.earned.length, locked = !times;
+  return hinted(button([picture(b, locked), many && times > 1 && el('i', { 'aria-hidden': 'true' }, times + 'x')].filter(Boolean), null, { class: 'bdg', 'aria-label': badgeName(b) + (locked ? ', locked' : times > 1 ? `, earned ${times} times` : ', earned') }),
+    () => [picture(b, locked), el('div', {}, el('p', {}, el('b', {}, badgeName(b))), el('p', {}, AWARD[b.kind][1](b.n)), el('p', { class: 'soft' }, badgeStatus(b)))], 'about');
+}
+// On Progress, between the exercises and the calendar (mock-up 4). Earned: newest first. Locked: in the order of Core's list
+function achievementsCard() {
+  if (!achieving()) return null;
+  const all = badges(), got = all.filter(b => b.earned.length).sort((a, b) => b.earned.at(-1).at - a.earned.at(-1).at), left = all.filter(b => !b.earned.length);
+  const row = (name, list) => list.length ? [el('h3', {}, name), el('div', { class: 'bdgs', role: 'group', 'aria-label': name + ' badges' }, list.map(b => badgeButton(b, true)))] : [];
+  return el('section', { class: 'card ach', id: 'ach', style: 'margin-top:20px' }, el('h2', { tabindex: -1 }, 'Achievements'), el('p', {}, `You’ve earned ${got.length} of ${all.length}`),
+    el('div', { class: 'howfar', 'aria-hidden': 'true' }, el('i', { style: `width:${got.length / all.length * 100}%` })), row('Earned', got), row('Locked', left));
+}
+// The last row of the Saved card: the badges this workout earned, pictures only
+function badgeRow(id) {
+  const list = achieving() ? badges().filter(b => b.earned.some(a => a.id === id)) : [];
+  return list.length ? [el('dt', { class: 'mid' }, list.length > 1 ? 'Badges' : 'Badge'), el('dd', { class: 'bdgs' }, list.map(b => badgeButton(b)))] : [];
+}
+// For the message bar: the badges earned more often than before the save. had is the list from before it, id the workout saved.
+// One badge also says what it was for. The names open the Achievements card
+function newBadges(had, id) {
+  const list = badges().filter((b, i) => b.earned.length > had[i].earned.length); if (!list.length) return [];
+  const one = b => el('span', { class: 'newb' }, picture(b), button(AWARD[b.kind][0], showAchievements, { class: 'link' })), b = list[0], a = b.earned.find(a => a.id === id) || b.earned.at(-1);
+  const what = { month: `${b.n} sessions`, year: `${b.n} sessions`, streak: `${b.n} days`, sessions: `${num(b.n || 0)} in total`, cycle: b.n === 1 ? 'your first' : `${b.n} in total` }[b.kind] || amount(b, a);
+  if (list.length === 1) return [' New badge: ', el('span', {}, one(b), what && ', ' + what)];
+  return [` ${list.length} new badges: `, ...list.flatMap((b, i) => [i ? i === list.length - 1 ? ' and ' : ', ' : '', one(b)])];
+}
+const showAchievements = () => { go('Progress'); if (editing) return; $('#ach')?.scrollIntoView({ block: 'start' }); $('#ach h2')?.focus({ preventScroll: true }); };
 // Deletes a saved entry. Undo brings it back, so there is no question first
 async function erase({ n, x }, id, base, skip) {
   const stay = () => { editing = null; here = { n, key: x.key }; };
@@ -1160,7 +1337,7 @@ function savedCard({ n, x }, id, e, open) {
     el('h2', {}, e.skip ? '– Skipped, ' : el('span', { class: 'ok' }, '✓ Saved, '), when(e)),
     e.skip ? el('p', { class: 'soft' }, 'You skipped this one in this cycle.') : null,
     e.alt ? el('p', { class: 'flag' }, '⚠ Two devices saved different versions of this.') : null,
-    el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? x.kind === 'neck' ? e.k ? Core.neckRows(e.k).flatMap(([a, b]) => row(a, b, true)) : row('Neck', 'Done, no numbers', true) : row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n)),
+    el('dl', {}, e.skip ? [] : e.s ? row(Core.isSecs(x, e.v) ? 'Sets, in seconds' : 'Sets', setsText(x, e), true) : e.done ? x.kind === 'neck' ? e.k ? Core.neckRows(e.k).flatMap(([a, b]) => row(a, b, true)) : row('Neck', 'Done, no numbers', true) : row('Routine', e.r || 'Done', true) : row('Text', e.x), row('Variant', e.s && e.v), row('Tags', e.g?.join(', ')), row('Note', e.n), badgeRow(id)),
     el('div', { class: 'actions' },
       e.alt ? button('Choose a version', () => edit(M.cycles.at(-1), x)) : button(e.skip ? 'Log it after all' : 'Edit', () => { editing = { id }; render(); atBox(); }),
       next ? button('Next: ' + next.name, () => choose(n, next.key), { class: 'link' }) : null,
@@ -1223,7 +1400,7 @@ function entryForm({ n, x }, id, e, recent) {
     const was = Store.drafts()[id], d = chosen || started || today(), whole = !e && M.active.every(a => a === x || M.cycles.at(-1)?.n === n && M.cycles.at(-1).c[a.key]);
     const rec = { ...e, d, g: [...chips.tags], n: note.value.trim(), ...fields, id, base }; if (e && d !== e.d) rec.around = null;
     const ok = await commit([rec, ...(fields.v && fields.v !== e?.v ? unhide(x, fields.v) : [])], `${x.name} ${verb}.` + (whole ? ' Cycle complete.' : ''), {
-      saved: () => { if (!e) Store.setDraft(id, null); editing = null; here = at; },
+      workout: !fields.skip && id, saved: () => { if (!e) Store.setDraft(id, null); editing = null; here = at; },
       undone: () => { if (!e && !worth(Store.drafts()[id])) Store.setDraft(id, was); editing = null; here = at; } });
     if (ok) { scrollTo(0, 0); $('.cycle [aria-current] button')?.focus({ preventScroll: true }); }
     return ok;
@@ -1301,7 +1478,7 @@ function edit(c, x, old, back) {
   sets.fill(e?.s?.length || 3, e?.s);
   const date = undated ? null : el('input', { id: 'ed', type: 'date', required: true, value: e?.d || c.d, max: today() }), done = el('input', { type: 'checkbox', checked: !e || !!e.done }), routine = el('input', { id: 'er', value: e?.r || '' });
   const neck = isNeck ? neckBoxes('enk', e ? e.k : Core.entries(M, x.key).filter(r => r.k).at(-1)?.k) : null;
-  const finish = async (rec, text) => { if (await commit([{ ...rec, id, base }, ...(rec.v && rec.v !== e?.v ? unhide(x, rec.v) : [])], text, { label: `${x.name}: ${text[0].toLowerCase()}${text.slice(1, -1)}` })) { if (back) back(text); else d.close(); } else msg.textContent = 'Not saved.'; };
+  const finish = async (rec, text) => { if (await commit([{ ...rec, id, base }, ...(rec.v && rec.v !== e?.v ? unhide(x, rec.v) : [])], text, { label: `${x.name}: ${text[0].toLowerCase()}${text.slice(1, -1)}`, workout: !rec.del && id })) { if (back) back(text); else d.close(); } else msg.textContent = 'Not saved.'; };
   const save = ev => {
     ev.preventDefault();
     const s = sets.read(), r = { ...e, d: date ? date.value : e?.d || c?.d || null, n: note.value.trim(), g: [...chips.tags] };
@@ -1454,7 +1631,7 @@ function overview() {
   };
   return [el('h1', {}, 'Progress'),
     el('div', { class: 'filters' }, pick('pd', 'Period', PERIODS, P.days, v => { P.days = +v; }), el('p', { class: 'small soft', style: 'padding-bottom:9px' }, 'Your best set each time. Blue is the variant you do now, grey is other variants. Click an exercise for its full chart.')),
-    el('div', { class: 'over' }, lists.map(card)), gone.length ? el('p', { style: 'margin-top:14px' }, button(`Archived exercises (${gone.length})`, () => showChart(gone[0].key), { class: 'link' })) : null, training()];
+    el('div', { class: 'over' }, lists.map(card)), gone.length ? el('p', { style: 'margin-top:14px' }, button(`Archived exercises (${gone.length})`, () => showChart(gone[0].key), { class: 'link' })) : null, achievementsCard(), training()];
 }
 function training() {
   const all = Core.sessions(M), now = Core.monday(ms(today())), year = Core.weekYear(now), first = Math.min(...Object.keys(all.weeks).map(Number)); if (!Object.keys(all.weeks).length) return null;
@@ -1578,7 +1755,7 @@ function weightView() {
 }
 
 /* ---------- Exercises ---------- */
-const exRecord = (x, change) => { const { id, name, o, kind, arch, vh } = x; return { id, name, o, kind, arch, vh, ...change, base: Store.map.get(id)?.seen }; };
+const exRecord = (x, change) => { const { id, name, o, kind, arch, vh, add } = x; return { id, name, o, kind, arch, vh, add, ...change, base: Store.map.get(id)?.seen }; };
 function exercisesView() {
   const move = async (x, by) => {
     const list = M.active.slice(), i = list.indexOf(x); list.splice(i, 1); list.splice(i + by, 0, x);
@@ -1589,7 +1766,7 @@ function exercisesView() {
     return el('div', { class: 'row' }, el('div', {}, el('b', {}, x.name), el('div', { class: 'small soft' }, info + (vs > 1 ? ` · ${vs} variants` : ''))), el('div', { class: 'btns' },
       x.arch ? null : [button('↑', () => move(x, -1), { id: 'mvu-' + x.key, disabled: i === 0, 'aria-label': `Move ${x.name} up`, title: 'Move up' }), button('↓', () => move(x, 1), { id: 'mvd-' + x.key, disabled: i === M.active.length - 1, 'aria-label': `Move ${x.name} down`, title: 'Move down' })],
       button('Entries', () => showEntries(x), { 'aria-label': `Entries of ${x.name}` }), ticked(x) ? null : button('Variants', () => variantsDialog(x), { 'aria-label': `Variants of ${x.name}` }), button('Rename', () => nameDialog(x), { 'aria-label': `Rename ${x.name}` }),
-      button(x.arch ? 'Restore' : 'Archive', () => commit([exRecord(x, x.arch ? { arch: null, o: Math.max(0, ...M.active.map(a => a.o)) + 1 } : { arch: 1 })], x.arch ? `${x.name} is back, at the end of your cycle.` : `${x.name} archived. Its history is kept.`), { 'aria-label': `${x.arch ? 'Restore' : 'Archive'} ${x.name}` })));
+      button(x.arch ? 'Restore' : 'Archive', () => commit([exRecord(x, x.arch ? { arch: null, add: today(), o: Math.max(0, ...M.active.map(a => a.o)) + 1 } : { arch: 1 })], x.arch ? `${x.name} is back, at the end of your cycle.` : `${x.name} archived. Its history is kept.`), { 'aria-label': `${x.arch ? 'Restore' : 'Archive'} ${x.name}` })));
   };
   return [el('div', { class: 'row', style: 'padding:0 0 16px' }, el('div', {}, el('h1', {}, 'Exercises'), el('p', { class: 'soft' }, 'Archiving takes an exercise out of your cycle and keeps its history.')), button('Add an exercise', () => nameDialog(), { class: 'primary' })),
     el('div', { class: 'cols' }, el('section', { class: 'card' }, el('h2', {}, `In your cycle (${M.active.length})`), M.active.map(row)), el('section', { class: 'card' }, el('h2', {}, `Archived (${M.archived.length})`), M.archived.length ? M.archived.map(row) : el('p', { class: 'soft' }, 'None.')))];
@@ -1653,7 +1830,7 @@ function nameDialog(x) {
     const same = M.ex.find(a => a !== x && a.name.toLowerCase() === n.toLowerCase());
     if (same) { msg.textContent = same.arch ? `${same.name} is already in your archive. Restore it instead.` : `${same.name} is already in your cycle.`; return; }
     let key = Core.slug(n) || 'exercise'; const free = key; for (let k = 2; Store.map.has('x|' + key); k++) key = `${free}-${k}`;
-    if (await commit([x ? exRecord(x, { name: n }) : { id: 'x|' + key, name: n, kind: kind.value, o: Math.max(0, ...M.active.map(a => a.o)) + 1 }], x ? `Renamed to ${n}.` : `${n} added at the end of your cycle.`)) d.close(); else msg.textContent = 'Not saved.';
+    if (await commit([x ? exRecord(x, { name: n }) : { id: 'x|' + key, name: n, kind: kind.value, add: today(), o: Math.max(0, ...M.active.map(a => a.o)) + 1 }], x ? `Renamed to ${n}.` : `${n} added at the end of your cycle.`)) d.close(); else msg.textContent = 'Not saved.';
   };
   d.replaceChildren(el('form', { class: 'form', onsubmit: save }, el('h2', { style: 'margin:0' }, x ? 'Rename ' + x.name : 'Add an exercise'), el('div', {}, el('label', { for: 'xname' }, 'Name'), name), x ? null : el('div', {}, el('label', { for: 'xkind' }, 'What do you count?'), kind), msg, el('div', { class: 'actions' }, el('button', { class: 'primary' }, 'Save'), button('Cancel', () => d.close()))));
   d.showModal(); name.select();
@@ -1671,6 +1848,7 @@ const LOOK = {
   motiv: ['on', () => {}],              // streaks on Today and Progress
   rest: ['2', () => {}],                // rest days allowed in any 14 days before a streak breaks
   moved: ['on', () => {}],              // a double day covers a missed day near it (v6.7)
+  ach: ['on', () => {}],                // achievements on Progress and Today (v7.6)
 };
 const applyLook = () => {
   if (Store.prefs.font?.startsWith('OpenDyslexic')) Store.setPref('font', ANDIKA);          // OpenDyslexic was dropped in v6.4: Andika takes its place
@@ -1679,16 +1857,16 @@ const applyLook = () => {
 async function settings() {
   const d = $('#dlg');
   const group = (key, name, opts) => el('fieldset', {}, el('legend', {}, name), el('div', { class: 'seg' }, opts.map(([v, t, style]) => el('label', { style }, el('input', { type: 'radio', name: key, value: v, checked: (Store.prefs[key] ?? LOOK[key][0]) === v, onchange: () => { Store.setPref(key, v); applyLook(); told.textContent = ''; } }), t))));
-  // Four groups under small headings (v6.4). Undo message and Motivators share a row, so Settings fits a laptop screen
+  // Groups under small headings (v6.4). The Undo message is beside Font, and Motivators has a row of its own (v7.6)
   // Double days (v6.8, David, 21 Dec 2026): a "?" beside the name explains it, as on Progress (hover box from v6.9)
   const why = hintButton('About double days', 'A day with no exercises can be covered by a day with two different exercises, up to three days before or after.\nThe covered day doesn\u2019t count as a rest day.');
   const sec = (title, ...kids) => el('section', { class: 'sec' }, el('h3', {}, title), ...kids);
-  const parts = [sec('Appearance', el('div', { class: 'pair' }, group('theme', 'Theme', [['light dark', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']]), group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]), group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']])),
-      group('font', 'Font', [['system-ui,sans-serif', 'Device default', 'font-family:system-ui,sans-serif'], ['', 'Clear', 'font-family:"Atkinson Hyperlegible",sans-serif'], [ANDIKA, 'Andika', 'font-family:Andika,sans-serif'], ['Verdana,"DejaVu Sans",sans-serif', 'Verdana', 'font-family:Verdana,sans-serif']])),
-    el('div', { class: 'pair split' }, sec('Undo message', group('bar', 'How long it stays', [['8', '8 seconds'], ['15', '15 seconds'], ['30', '30 seconds'], ['0', 'Until I close it']])),
-      sec('Motivators', el('div', { class: 'pair' }, group('motiv', 'Streaks', [['on', 'On'], ['off', 'Off']]), group('rest', 'Rest days allowed in any 14 days', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']]), group('moved', ['Double days', why], [['on', 'On'], ['off', 'Off']]))))];
-  const mine = () => `${motivators()} ${Store.prefs.rest} ${Store.prefs.moved}`, was = mine();          // a string: true + undefined would be NaN, which never equals itself
-  d.addEventListener('close', () => { if (mine() !== was) render(); }, { once: true });          // the streak shows the new choice
+  const parts = [sec('Appearance and messages', el('div', { class: 'pair' }, group('theme', 'Theme', [['light dark', 'Same as my device'], ['light', 'Light'], ['dark', 'Dark']]), group('size', 'Text size', [['90%', 'Small'], ['100%', 'Normal'], ['115%', 'Large']]), group('boxes', 'Exercise buttons', [['compact', 'Compact'], ['comfort', 'Comfort']])),
+      el('div', { class: 'pair' }, group('font', 'Font', [['system-ui,sans-serif', 'Device default', 'font-family:system-ui,sans-serif'], ['', 'Clear', 'font-family:"Atkinson Hyperlegible",sans-serif'], [ANDIKA, 'Andika', 'font-family:Andika,sans-serif'], ['Verdana,"DejaVu Sans",sans-serif', 'Verdana', 'font-family:Verdana,sans-serif']]),
+        group('bar', 'Undo message stays for', [['8', '8 seconds'], ['15', '15 seconds'], ['30', '30 seconds'], ['0', 'Until I close it']]))),
+    el('div', { class: 'split' }, sec('Motivators', el('div', { class: 'pair' }, group('motiv', 'Streaks', [['on', 'On'], ['off', 'Off']]), group('rest', 'Rest days allowed in any 14 days', [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4']]), group('moved', ['Double days', why], [['on', 'On'], ['off', 'Off']]), group('ach', 'Achievements', [['on', 'On'], ['off', 'Off']]))))];
+  const mine = () => `${motivators()} ${Store.prefs.rest} ${Store.prefs.moved} ${achieving()}`, was = mine();          // a string: true + undefined would be NaN, which never equals itself
+  d.addEventListener('close', () => { if (mine() !== was) render(); }, { once: true });          // the streak and the achievements show the new choice
   const told = el('span', { class: 'small soft', role: 'status' });
   const reset = () => {          // the look only: the name of the device and the folder stay
     for (const k in LOOK) Store.setPref(k);
