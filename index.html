@@ -179,7 +179,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='7.9';
+const VERSION='8.0';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1351,12 +1351,10 @@ function entryForm({ n, x }, id, e, recent) {
   if (e && !edited()) editing = { id, name: x.name, base: Store.map.get(id)?.seen, vals: { sets: (e.s || []).map(String), variant: e.v ? [e.v, '', false] : null, tags: e.g || [], note: e.n || '', routine: fix ? isNeck ? neckKey(e.k) : e.r || '' : null, neck: fix ? e.k || null : undefined, date: fix ? e.d : null } };
   const base = e ? editing.base : Store.map.get(id)?.seen, back = e ? editing.vals : Store.drafts()[id], current = fix && e.v || usualVariant(x) || 'Standard';
   const prev = v => Core.withSets(M, x.key).filter(r => r.v === v && r.cyc !== n).at(-1);
-  // One line under the boxes, blank until Save has an error to show, and blank again at the next change. It always keeps its space, so nothing below ever moves (v7.9, David, 29 Dec 2026)
-  const info = el('p', { class: 'small soft', role: 'status', style: 'min-height:1lh' }), tell = text => { info.textContent = text; }, live = () => tell('');
   // Clear empties everything typed for this exercise, with no question: Undo on the message brings it all back (David, 19 Dec 2026)
   // It goes last in the Save row, pushed to the far right, away from Save (David, 19 Dec 2026)
   const wipe = button('Clear', () => clear(), { class: 'wipe', title: 'Clear everything typed for this exercise' });
-  const sets = setBoxes('set', live, true), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); live(); }), chips = tagChips(back?.tags, !e);
+  const sets = setBoxes('set', () => {}, true), variant = variantPicker('variant', x, current, () => { sets.last(prev(variant.value())?.s); }), chips = tagChips(back?.tags, !e);
   let chosen = back?.date || null, started = back?.day || null, mine = !!back;       // the day picked, and the day typing began
   const date = el('input', { id: 'date', type: 'date', required: true, value: chosen || started || today(), max: today(), onchange: () => { chosen = date.value || null; } });
   const routine = el('input', { id: 'routine', value: back?.routine ?? (recent.find(r => r.r)?.r || '') }), note = el('textarea', { id: 'note', rows: 1, placeholder: 'Anything you want to remember' }, back?.note || '');
@@ -1364,13 +1362,16 @@ function entryForm({ n, x }, id, e, recent) {
   const lastK = isNeck ? Core.entries(M, x.key).filter(r => r.k && r.cyc !== n).at(-1)?.k || null : null, neck = isNeck ? neckBoxes('nk', back && back.neck !== undefined ? back.neck : lastK) : null;
   const usual = JSON.stringify([variant.get(), isNeck ? neckKey(lastK) : recent.find(r => r.r)?.r || '']);
   if (back?.variant) variant.set(back.variant);
-  sets.last(prev(variant.value())?.s); if (back?.sets?.some(Boolean)) sets.fill(back.sets.length, back.sets); live();
+  sets.last(prev(variant.value())?.s); if (back?.sets?.some(Boolean)) sets.fill(back.sets.length, back.sets);
   // The line under Save says when the draft was last kept, a second after the typing stops (v7.8, David, 29 Dec 2026). If the browser can't keep it, the line is a warning at once
-  const status = el('p'); let pause, last;
+  // Every short message of the form goes on this line, errors too (v8.0, David, 29 Dec 2026). An edit has nothing else to say there, so its line is blank, but it always keeps its space: nothing moves
+  const status = el('p', { class: 'small soft', style: 'min-height:1lh' }); let pause, last, failed = null;          // failed: what the form held when Save showed an error
   const say = at => {
-    status.className = kept ? 'small soft' : 'flag';
-    status.replaceChildren(...(!kept ? ['⚠ This browser can’t keep unfinished entries. Finish this one before you close the app.'] : at ? [el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓ '), `Draft kept at ${at}. Press Save to add the workout to your history.`] : ['Kept on this device as you type.']));
+    failed = null; status.removeAttribute('role'); status.className = e || kept ? 'small soft' : 'flag';
+    status.replaceChildren(...(e ? [] : !kept ? ['⚠ This browser can’t keep unfinished entries. Finish this one before you close the app.'] : at ? [el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓ '), `Draft kept at ${at}. Press Save to add the workout to your history.`] : ['Kept on this device as you type.']));
   };
+  // The error stays until something in the form changes. A click changes nothing, and the draft's timer must not wipe it either
+  const fail = text => { clearTimeout(pause); failed = JSON.stringify(typed()); status.className = 'small alert'; status.setAttribute('role', 'alert'); status.textContent = text; };
   const typed = () => { const raw = isDone ? [] : sets.raw(); return { sets: raw.some(Boolean) ? raw : [], variant: variant.get(), tags: [...chips.tags], note: note.value, routine: isNeck ? neckKey(neck.get()) : routine.value, ...(isNeck ? { neck: neck.get() } : {}), date: chosen }; };
   // The form as it is when nothing has been typed. The day stays: today, or the saved entry's day.
   const blank = d => !worth(d) && d.date === (fix ? e.d : null) && JSON.stringify([d.variant, d.routine]) === usual;
@@ -1387,13 +1388,14 @@ function entryForm({ n, x }, id, e, recent) {
   };
   const keep = () => {
     if (!form.isConnected) return;
-    const d = typed();
+    const d = typed(), now = JSON.stringify(d);
+    if (failed && failed !== now) say();
     if (e) { editing.vals = d; return; }
     const same = !worth(d) && !chosen && JSON.stringify([d.variant, d.routine]) === usual;
     if (same && !mine) return;          // nothing typed here, so leave what a second window may have kept
     started = same ? null : started || today(); mine = !same;
     kept = Store.setDraft(id, same ? null : { ...d, day: started }) || same;
-    const now = JSON.stringify(d); if (now === last && kept) return;          // a click that changed nothing
+    if (now === last && (kept || failed)) return;          // a click that changed nothing
     last = now; clearTimeout(pause);
     if (same || !kept) return say();
     const at = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); pause = setTimeout(() => say(at), 1000);
@@ -1418,7 +1420,7 @@ function entryForm({ n, x }, id, e, recent) {
     if (isDone) return put({ ...was, done: 1, r: routine.value.trim() }, verb);
     const s = sets.read(); if (!s.length && fix && !e.s) return put({}, verb);          // an old entry with words only
     if (!variant.value()) { variant.focus(); return false; }
-    if (!s.length) { tell(fix ? 'Enter at least one set, or delete the entry.' : 'Enter at least one set first.'); sets.focus(); return false; }
+    if (!s.length) { fail(fix ? 'Enter at least one set, or delete the entry.' : 'Enter at least one set first.'); sets.focus(); return false; }
     return put({ ...was, s, v: variant.value() }, verb);
   };
   const form = el('form', { class: 'card form', onsubmit: ev => { ev.preventDefault(); save(); }, oninput: both, onchange: both, onclick: both });
@@ -1426,14 +1428,14 @@ function entryForm({ n, x }, id, e, recent) {
   const about = e ? e.around && fix && 'Estimated from the start of the cycle. Change it if you remember the real day.' : back && date.value !== today() && 'The day you started this. Change it if it’s wrong.';
   form.append(...[
     fix ? el('h2', { style: 'margin:0' }, 'Edit this entry') : null,
-    isNeck ? [...neck.node, fix ? null : el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'Filled in from last time. Change only what was different. To leave Back or Left/Right out, remove all its bands with −.')] : isDone ? el('div', {}, el('label', { for: 'routine' }, 'Routine'), routine, fix ? null : el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The same as last time. Change it only if you did something different.')) : el('fieldset', {}, el('legend', {}, Core.isSecs(x, current) ? 'Sets, in seconds' : 'Sets'), sets.row, info),
+    isNeck ? [...neck.node, fix ? null : el('p', { class: 'small soft', style: 'margin-top:-6px' }, 'Filled in from last time. Change only what was different. To leave Back or Left/Right out, remove all its bands with −.')] : isDone ? el('div', {}, el('label', { for: 'routine' }, 'Routine'), routine, fix ? null : el('p', { class: 'small soft', style: 'margin-top:4px' }, 'The same as last time. Change it only if you did something different.')) : el('fieldset', {}, el('legend', {}, Core.isSecs(x, current) ? 'Sets, in seconds' : 'Sets'), sets.row),
     el('div', { class: 'two' }, isDone ? null : variant.node, el('div', {}, el('label', { for: 'date' }, 'Day'), date, about ? el('p', { class: 'small soft', style: 'margin-top:4px' }, about) : null)),
     chips.node, el('div', {}, el('label', { for: 'note' }, 'Note'), note),
     el('div', { class: 'actions' }, el('button', { class: 'primary' }, fix ? 'Save changes' : 'Save'),
       isNeck ? button('Done, no numbers', () => put({ ...(e ? { skip: null } : {}), done: 1, k: null }, fix ? 'changed' : 'saved')) : null,
       e ? button('Cancel', () => { editing = null; show(); }) : button('Skip this time', () => put({ skip: 1 }, 'skipped')), wipe,
       fix ? button('Delete', () => erase({ n, x }, id, base), { class: 'danger' }) : null),
-    e ? null : status].flat().filter(Boolean));
+    e && isDone ? null : status].flat().filter(Boolean));
   look();
   return form;
 }
