@@ -179,7 +179,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='7.8';
+const VERSION='7.9';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1351,13 +1351,8 @@ function entryForm({ n, x }, id, e, recent) {
   if (e && !edited()) editing = { id, name: x.name, base: Store.map.get(id)?.seen, vals: { sets: (e.s || []).map(String), variant: e.v ? [e.v, '', false] : null, tags: e.g || [], note: e.n || '', routine: fix ? isNeck ? neckKey(e.k) : e.r || '' : null, neck: fix ? e.k || null : undefined, date: fix ? e.d : null } };
   const base = e ? editing.base : Store.map.get(id)?.seen, back = e ? editing.vals : Store.drafts()[id], current = fix && e.v || usualVariant(x) || 'Standard';
   const prev = v => Core.withSets(M, x.key).filter(r => r.v === v && r.cyc !== n).at(-1);
-  const hint = 'The faint numbers are from last time: “Same as last time” fills them in. Press Enter to move to the next set.', info = el('p', { class: 'small soft', role: 'status' });
-  const live = () => {
-    const s = sets.read(), v = variant.value(), u = Core.isSecs(x, v) ? ' secs' : '', same = prev(v);
-    if (!s.length) { info.textContent = same ? hint : 'Press Enter to move to the next set.'; return; }
-    const diff = same && Math.max(...s) - Math.max(...same.s);
-    info.textContent = `${s.length} set${s.length > 1 ? 's' : ''}, ${sum(s)}${u} in total, best set ${Math.max(...s)}${u}` + (same ? `: ${diff > 0 ? diff + ' more than' : diff < 0 ? -diff + ' fewer than' : 'same as'} last time` : '');
-  };
+  // One line under the boxes, blank until Save has an error to show, and blank again at the next change. It always keeps its space, so nothing below ever moves (v7.9, David, 29 Dec 2026)
+  const info = el('p', { class: 'small soft', role: 'status', style: 'min-height:1lh' }), tell = text => { info.textContent = text; }, live = () => tell('');
   // Clear empties everything typed for this exercise, with no question: Undo on the message brings it all back (David, 19 Dec 2026)
   // It goes last in the Save row, pushed to the far right, away from Save (David, 19 Dec 2026)
   const wipe = button('Clear', () => clear(), { class: 'wipe', title: 'Clear everything typed for this exercise' });
@@ -1423,7 +1418,7 @@ function entryForm({ n, x }, id, e, recent) {
     if (isDone) return put({ ...was, done: 1, r: routine.value.trim() }, verb);
     const s = sets.read(); if (!s.length && fix && !e.s) return put({}, verb);          // an old entry with words only
     if (!variant.value()) { variant.focus(); return false; }
-    if (!s.length) { info.textContent = fix ? 'Enter at least one set, or delete the entry.' : 'Enter at least one set first.'; sets.focus(); return false; }
+    if (!s.length) { tell(fix ? 'Enter at least one set, or delete the entry.' : 'Enter at least one set first.'); sets.focus(); return false; }
     return put({ ...was, s, v: variant.value() }, verb);
   };
   const form = el('form', { class: 'card form', onsubmit: ev => { ev.preventDefault(); save(); }, oninput: both, onchange: both, onclick: both });
