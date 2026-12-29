@@ -178,7 +178,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='7.6';
+const VERSION='7.7';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -519,9 +519,9 @@ const Core = (() => {
      away and Undo brings it back. Only the workouts of counted() count: earlier ones are not even the best to beat.
      Comes back as one line for each of the 26 badges, in the order of BADGES: { kind, n, earned, have, of }. earned has one item for each time it was earned,
      oldest first: { id, d, at, key, v, y }: the entry and day that earned it, its place in date order, and for some the exercise, variant and number.
-     have (and of) say how far a badge that is still locked has got. from is the first month that can be a Best month. */
-  const BADGES = [['month', 15], ['month', 20], ['month', 25], ['year', 100], ['year', 150], ['year', 200], ['year', 250], ['streak', 10], ['streak', 25], ['streak', 50], ['streak', 100],
-    ['three'], ['strong'], ['best'], ['total'], ['bmonth'], ['sessions', 100], ['sessions', 250], ['sessions', 500], ['sessions', 1000], ['sessions', 2000], ['cycle', 1], ['cycle', 5], ['cycle', 10], ['cycle', 25], ['cycle', 50]];
+     have (and of) say how far a badge that is still locked has got. from is the first month that can be a Best month. Year, sessions and cycle targets: v7.7. */
+  const BADGES = [['month', 15], ['month', 20], ['month', 25], ['year', 150], ['year', 200], ['year', 250], ['year', 300], ['streak', 10], ['streak', 25], ['streak', 50], ['streak', 100],
+    ['three'], ['strong'], ['best'], ['total'], ['bmonth'], ['sessions', 125], ['sessions', 250], ['sessions', 500], ['sessions', 1000], ['sessions', 2000], ['cycle', 2], ['cycle', 4], ['cycle', 8], ['cycle', 16], ['cycle', 32]];
   const BARS = 3, RISES = 3, STRONG = 5;          // workouts that set the bar for a best, rises in a row, exercises beaten in a cycle
   // The month after three full ones, counted from STREAKS: April 2027
   const BEST_MONTH = (() => { const [y, m] = STREAKS.split('-').map(Number); return new Date(Date.UTC(y, m - 1 + 4, 1)).toISOString().slice(0, 7); })();
@@ -1282,7 +1282,7 @@ const AWARD = {
   month: ['Active month', n => `${n} sessions in a calendar month.`], year: ['Active year', n => `${n} sessions in a calendar year.`], streak: ['Streak', n => `A streak of ${n} days.`],
   three: ['Three in a row', () => 'Your total for an exercise goes up three times running.'], strong: ['Strong cycle', () => 'You beat last time’s total in 5 or more exercises in one cycle.'],
   best: ['Best set', () => 'Your highest single set in an exercise.'], total: ['Best total', () => 'Your highest total of all sets in one session of an exercise.'], bmonth: ['Best month', () => 'Your most sessions in a calendar month.'],
-  sessions: ['Sessions', n => `${num(n)} sessions in total.`], cycle: ['Full cycles', n => n === 1 ? 'A cycle with nothing skipped.' : `${n} cycles with nothing skipped.`],
+  sessions: ['Sessions', n => `${num(n)} sessions in total.`], cycle: ['Full cycles', n => `${n} cycles with nothing skipped.`],
 };
 const badgeName = b => AWARD[b.kind][0] + (b.n ? ': ' + num(b.n) : '');
 // What an earned badge was for: 23 reps, or 21 sessions for Best month
