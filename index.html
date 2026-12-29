@@ -94,7 +94,8 @@ dialog{border:1px solid var(--axis);border-radius:14px;background:var(--card);co
 #toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--page);border-radius:10px;padding:10px 12px 10px 18px;display:flex;gap:16px;align-items:center;z-index:9;max-width:92vw}#toast button{background:none;color:inherit;border-color:currentColor;padding:4px 12px}
 #toast{overflow:hidden;width:max-content}#toast button{flex:none}#toast .shut{border:0;padding:0;width:36px;height:36px;margin:-4px -4px -4px -10px;display:grid;place-items:center}.shut svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}#toast .shut:hover{background:color-mix(in srgb,currentColor 18%,transparent)}
 .count{font-variant-numeric:tabular-nums}.drain{position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--s1);transform-origin:left}
-@media(prefers-reduced-motion:reduce){.drain{display:none}}
+.tick{animation:tick .8s ease-out}@keyframes tick{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){.drain{display:none}.tick{animation:none}}
 .entries{max-height:55vh}.entries td{padding-block:5px;vertical-align:middle}.entries td:last-child{position:sticky;right:0;background:var(--card);text-align:right}.entries td button{padding:4px 12px}        /* Edit stays in view on a phone */
 /* Progress: one small chart for each exercise, and the calendar */
 .over{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}.mini{display:flex;flex-direction:column;align-items:stretch;justify-content:space-between;text-align:left;padding:12px 14px 10px;border:1px solid var(--line);border-radius:12px;background:var(--card);min-width:0}button.mini:hover{border-color:var(--s1)}
@@ -178,7 +179,7 @@ dialog:has(.neckform){width:min(720px,92vw)}
 <div id="toast" role="status" hidden></div>
 <script>
 'use strict';
-const VERSION='7.7';
+const VERSION='7.8';
 /* Rules for the data. Nothing here touches the screen or the disk, so it can be tested on its own.
 
    Every file holds a list of records. Each record has an id and a time t:
@@ -1369,7 +1370,12 @@ function entryForm({ n, x }, id, e, recent) {
   const usual = JSON.stringify([variant.get(), isNeck ? neckKey(lastK) : recent.find(r => r.r)?.r || '']);
   if (back?.variant) variant.set(back.variant);
   sets.last(prev(variant.value())?.s); if (back?.sets?.some(Boolean)) sets.fill(back.sets.length, back.sets); live();
-  const status = el('p', { class: 'small soft' }), say = () => { status.textContent = kept ? 'Kept on this device as you type.' : 'This browser can’t keep unfinished entries. Finish this one before you close the app.'; };
+  // The line under Save says when the draft was last kept, a second after the typing stops (v7.8, David, 29 Dec 2026). If the browser can't keep it, the line is a warning at once
+  const status = el('p'); let pause, last;
+  const say = at => {
+    status.className = kept ? 'small soft' : 'flag';
+    status.replaceChildren(...(!kept ? ['⚠ This browser can’t keep unfinished entries. Finish this one before you close the app.'] : at ? [el('span', { class: 'tick', 'aria-hidden': 'true' }, '✓ '), `Draft kept at ${at}. Press Save to add the workout to your history.`] : ['Kept on this device as you type.']));
+  };
   const typed = () => { const raw = isDone ? [] : sets.raw(); return { sets: raw.some(Boolean) ? raw : [], variant: variant.get(), tags: [...chips.tags], note: note.value, routine: isNeck ? neckKey(neck.get()) : routine.value, ...(isNeck ? { neck: neck.get() } : {}), date: chosen }; };
   // The form as it is when nothing has been typed. The day stays: today, or the saved entry's day.
   const blank = d => !worth(d) && d.date === (fix ? e.d : null) && JSON.stringify([d.variant, d.routine]) === usual;
@@ -1391,7 +1397,11 @@ function entryForm({ n, x }, id, e, recent) {
     const same = !worth(d) && !chosen && JSON.stringify([d.variant, d.routine]) === usual;
     if (same && !mine) return;          // nothing typed here, so leave what a second window may have kept
     started = same ? null : started || today(); mine = !same;
-    kept = Store.setDraft(id, same ? null : { ...d, day: started }) || same; say();
+    kept = Store.setDraft(id, same ? null : { ...d, day: started }) || same;
+    const now = JSON.stringify(d); if (now === last && kept) return;          // a click that changed nothing
+    last = now; clearTimeout(pause);
+    if (same || !kept) return say();
+    const at = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }); pause = setTimeout(() => say(at), 1000);
   };
 
   // Afterwards the same exercise stays open and shows what was saved
@@ -1417,7 +1427,7 @@ function entryForm({ n, x }, id, e, recent) {
     return put({ ...was, s, v: variant.value() }, verb);
   };
   const form = el('form', { class: 'card form', onsubmit: ev => { ev.preventDefault(); save(); }, oninput: both, onchange: both, onclick: both });
-  if (e) { editing.save = save; if (!editing.first) { editing.vals = typed(); editing.first = JSON.stringify(editing.vals); } } else { formId = id; say(); }
+  if (e) { editing.save = save; if (!editing.first) { editing.vals = typed(); editing.first = JSON.stringify(editing.vals); } } else { formId = id; last = JSON.stringify(typed()); say(); }
   const about = e ? e.around && fix && 'Estimated from the start of the cycle. Change it if you remember the real day.' : back && date.value !== today() && 'The day you started this. Change it if it’s wrong.';
   form.append(...[
     fix ? el('h2', { style: 'margin:0' }, 'Edit this entry') : null,
